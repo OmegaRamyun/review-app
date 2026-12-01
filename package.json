@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "node scripts/obs-zip.mjs && tsc --noEmit && vite build",
     "build:artifact": "tsc --noEmit && vite build --mode artifact && node scripts/inline-artifact.mjs",
     "preview": "vite preview",
     "test": "tsc --noEmit && node --test src/*.test.mjs",
-    "test:unit": "node --test src/*.test.mjs"
+    "test:unit": "node --test src/*.test.mjs",
+    "icons": "node scripts/make-icons.cjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
