@@ -966,12 +966,14 @@ $("roleList").addEventListener("change", (e) => {
   renderTracks(); renderRoles(); renderClips(); schedulePersist();
 });
 $("obsBtn").addEventListener("click", () => { const h = !$("obsPop").hidden; $("obsPop").hidden = h; $("obsBtn").setAttribute("aria-expanded", String(!h)); });
-$("obsZip").addEventListener("click", async (e) => {
-  if (!ARTIFACT) return; // normal link in the web build
-  e.preventDefault();
-  try { const r = await fetch("./obs-profile.zip"); if (!r.ok) throw new Error("HTTP " + r.status); await saveOut("obs-profile.zip", await r.blob(), "application/zip"); }
-  catch (err) { toast("Couldn't get the OBS profile here: " + errText(err) + ". It's also in the GitHub repo under obs-profile/.", "error"); }
-});
+// Inside Claude, files beside the page can't be .zip, so link to the profile in the repo instead.
+if (ARTIFACT) {
+  const a = $("obsZip");
+  a.removeAttribute("download");
+  a.href = "https://github.com/OmegaRamyun/review-app/tree/main/obs-profile";
+  a.target = "_blank"; a.rel = "noopener";
+  a.textContent = "Get the ready-made OBS profile on GitHub";
+}
 $("listen").addEventListener("change", () => {
   const at = video.audioTracks; if (!at) return;
   for (let i = 0; i < at.length; i++) at[i].enabled = !!S.tracks[i] && S.roles[S.tracks[i].n] === $("listen").value;
