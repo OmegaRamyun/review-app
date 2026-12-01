@@ -19,7 +19,7 @@ Nothing to install, no account. Your video never leaves your computer.
 5. **Begin the exegesis**: an AI reads your commentary and points and drafts each section. It is told never to invent anything and never to give a score (only you set the score). Every AI section is flagged until you read it and press **I've reviewed this**; exports stay locked until you do.
 6. **Export**:
    - Clips as **Original** (lossless cut), **Discord** (≤19 MB), **4chan** (≤4 MB silent WebM) or **Socials** (16:9 + 9:16 + 1:1). Pick **Clean** to export clips with game audio only (needs a separate game track).
-   - The review as a standalone **HTML page**, a **review-site .zip** (all your reviews plus an index; upload it anywhere), an **itch.io comment**, or **Markdown**.
+   - The review as **review.md** (plain Markdown with your field notes — use your own formatting anywhere), a standalone **HTML page**, a **review-site .zip** (every review as HTML + review.md with screenshots, plus an index; upload it anywhere), or an **itch.io comment**.
    - Transcript (.srt) and YouTube chapters.
 
 Your sessions, points and screenshots are saved in the browser automatically. **Library** lists them, runs the demo-day queue (**Work next →**) and exports/imports project files as backups.

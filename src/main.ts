@@ -1205,7 +1205,7 @@ function renderReviewButtons() {
   $("draftBtn").textContent = Object.keys(S.rv.sections).length ? "Redraft unchecked sections" : "Begin the exegesis";
   why($("draftWhy"), S.busy === "draft" ? "" : db?.[0], db?.[1], db?.[2]);
   const xb = exportBlocker();
-  for (const id of ["dlHtml", "dlZip", "cpItch", "cpMd"]) $(id).disabled = !!xb;
+  for (const id of ["dlHtml", "dlMd", "dlZip", "cpItch", "cpMd"]) $(id).disabled = !!xb;
   why($("exportWhy"), xb);
   const rp = RP[S.settings.rProv];
   $("draftInfo").textContent = `AI: ${rp.label.split(" (")[0]} · ${$("sStyle").selectedOptions[0]?.textContent || S.settings.style} · ${S.settings.length}`;
@@ -1281,6 +1281,18 @@ async function shotsDataUrls(rec) {
   for (const p of rec.points?.points || []) if (p.screenshot) { const b = await idb.get("shots", `${rec.id}/${p.screenshot}`); if (b) map.set(p.screenshot, await blobToDataUrl(b)); }
   return map;
 }
+/** A session's review as Markdown (sections in page order, field notes under each). */
+function mdFor(rec, shotPath) {
+  const mode = rec.mode === "rapid" ? "rapid" : "full";
+  const review = parseReview(JSON.stringify(rec.review)), pts = (rec.points || emptyPoints()).points;
+  const secs = sectionBuckets(mode, pts, review).map((b) => ({
+    label: bucketLabel(b).replace(/ \(rapid\)$/, ""),
+    prose: review.sections[b]?.prose || "",
+    notes: pts.filter((p) => p.bucket === b).sort((x, y) => x.time - y.time).map((p) => ({ time: p.time, text: p.text, quote: p.quote, shot: p.screenshot })),
+  }));
+  const kicker = `${mode === "rapid" ? "Demo-day quick take" : "Full review"}${rec.event ? ` · ${rec.event}` : ""} · ${String(rec.date || "").slice(0, 10)}`;
+  return reviewMarkdown(rec.title, review.verdict, review.who_for, mode === "full" ? review.score : "", secs, { kicker, shotPath });
+}
 async function markExported() {
   await ensureSlug();
   if (S.rv.publish_state === "draft") S.rv.publish_state = "exported";
@@ -1309,6 +1321,7 @@ $("dlZip").addEventListener("click", async () => {
     const rec = r.id === S.sid ? record() : r;
     const sl = rec.review.slug;
     files.push({ name: `${sl}/index.html`, data: pageFor(rec, (n) => `shots/${n}`) });
+    files.push({ name: `${sl}/review.md`, data: mdFor(rec, (n) => `shots/${n}`) });
     for (const p of rec.points?.points || []) if (p.screenshot) {
       const b = await idb.get("shots", `${rec.id}/${p.screenshot}`);
       if (b) files.push({ name: `${sl}/shots/${p.screenshot}`, data: new Uint8Array(await b.arrayBuffer()) });
@@ -1317,7 +1330,7 @@ $("dlZip").addEventListener("click", async () => {
   }
   files.unshift({ name: "index.html", data: renderIndex(entries) });
   await saveOut("review-site.zip", new Blob([zip(files)], { type: "application/zip" }), "application/zip");
-  toast(`The zip has ${entries.length} review${entries.length === 1 ? "" : "s"}. Upload its contents to any static host (GitHub Pages, Neocities, itch.io HTML).`);
+  toast(`The zip has ${entries.length} review${entries.length === 1 ? "" : "s"}. Each review folder has the HTML page and a review.md. Upload the folder to any static host, or take the .md anywhere.`);
 });
 $("cpItch").addEventListener("click", async () => {
   if (exportBlocker()) return;
@@ -1329,8 +1342,13 @@ $("cpItch").addEventListener("click", async () => {
 });
 $("cpMd").addEventListener("click", () => {
   if (exportBlocker()) return;
-  const secs = reviewBuckets().map((b) => ({ label: bucketLabel(b).replace(/ \(rapid\)$/, ""), prose: S.rv.sections[b]?.prose || "" }));
-  copyText(reviewMarkdown(S.title, S.rv.verdict, S.rv.who_for, S.mode === "full" ? S.rv.score : "", secs));
+  copyText(mdFor(record(), null));
+});
+$("dlMd").addEventListener("click", async () => {
+  if (exportBlocker()) return;
+  await markExported();
+  await saveOut(`${S.rv.slug}.md`, mdFor(record(), null), "text/markdown");
+  if (S.points.points.some((p) => p.screenshot)) toast("Screenshots aren't inside a single .md file. \"Download review site (.zip)\" includes review.md with its screenshots.");
 });
 
 /* ---- clips tab ---- */

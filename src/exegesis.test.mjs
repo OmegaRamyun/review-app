@@ -62,7 +62,19 @@ test("parseExegesis tolerates fences and chatter, keeps only asked sections, cle
   assert.throws(() => X.parseExegesis("no json here", ["camera"]), /not the JSON/);
 });
 
-test("reviewMarkdown", () => {
-  const md = X.reviewMarkdown("Game", "Good", "fans", "", [{ label: "Camera", prose: "Fine." }, { label: "Empty", prose: " " }]);
-  assert.equal(md, "# Game — review\n\n**Verdict:** Good\n**Who it's for:** fans\n\n## Camera\n\nFine.\n");
+test("reviewMarkdown: prose, field notes, screenshots, empty sections skipped", () => {
+  const md = X.reviewMarkdown("Game", "Good", "fans", "7/10", [
+    { label: "Camera", prose: "Fine.", notes: [{ time: 75, text: "Clips in corridors", quote: "ugh the camera", shot: "shot-p0001-1.jpg" }, { time: 80, text: " ", quote: "", shot: null }] },
+    { label: "Empty", prose: " " },
+    { label: "Audio", prose: "", notes: [{ time: 5, text: "Loud", quote: "", shot: null }] },
+  ], { kicker: "Full review · 2026-12-01", shotPath: (n) => `shots/${n}` });
+  assert.equal(md, [
+    "# Game — review", "", "*Full review · 2026-12-01*", "",
+    "**Verdict:** Good  \n**Who it's for:** fans  \n**Score:** 7/10", "",
+    "## Camera", "", "Fine.", "", "Field notes:", "",
+    "- `[1:15]` Clips in corridors — *\"ugh the camera\"*",
+    "  ![Camera at 1:15](shots/shot-p0001-1.jpg)", "",
+    "## Audio", "", "Field notes:", "", "- `[0:05]` Loud", "",
+  ].join("\n"));
+  assert.equal(X.reviewMarkdown("", "", "", "", []), "# Untitled — review\n");
 });

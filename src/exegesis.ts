@@ -165,12 +165,39 @@ export function parseExegesis(text: string, buckets: readonly string[], duration
   return { sections, chapters, clips };
 }
 
-/** Review as plain markdown (Copy as text / review.md). */
-export function reviewMarkdown(title: string, verdict: string, who: string, score: string, sections: readonly { label: string; prose: string }[]): string {
+export interface MdNote { time: number; text: string; quote: string; shot: string | null }
+export interface MdSection { label: string; prose: string; notes?: readonly MdNote[] }
+
+/**
+ * The review as plain Markdown, for people who want their own formatting.
+ * `shotPath(name)` turns a screenshot into a relative link (null = leave images out).
+ */
+export function reviewMarkdown(
+  title: string, verdict: string, who: string, score: string, sections: readonly MdSection[],
+  opts: { kicker?: string; shotPath?: (name: string) => string | null } = {},
+): string {
   const out = [`# ${title.trim() || "Untitled"} — review`];
-  if (verdict.trim()) out.push("", `**Verdict:** ${verdict.trim()}`);
-  if (who.trim()) out.push(`**Who it's for:** ${who.trim()}`);
-  if (score.trim()) out.push(`**Score:** ${score.trim()}`);
-  for (const s of sections) if (s.prose.trim()) out.push("", `## ${s.label}`, "", s.prose.trim());
+  if (opts.kicker) out.push("", `*${opts.kicker}*`);
+  const meta = [
+    verdict.trim() ? `**Verdict:** ${verdict.trim()}` : "",
+    who.trim() ? `**Who it's for:** ${who.trim()}` : "",
+    score.trim() ? `**Score:** ${score.trim()}` : "",
+  ].filter(Boolean);
+  if (meta.length) out.push("", meta.join("  \n"));
+  for (const s of sections) {
+    const notes = (s.notes ?? []).filter((n) => n.text.trim() || n.quote.trim() || n.shot);
+    if (!s.prose.trim() && !notes.length) continue;
+    out.push("", `## ${s.label}`);
+    if (s.prose.trim()) out.push("", s.prose.trim());
+    if (notes.length) {
+      out.push("", "Field notes:", "");
+      for (const n of notes) {
+        const said = n.quote.trim() ? ` — *"${n.quote.trim()}"*` : "";
+        out.push(`- \`[${fmtStamp(n.time)}]\` ${n.text.trim() || "(no note)"}${said}`);
+        const path = n.shot && opts.shotPath ? opts.shotPath(n.shot) : null;
+        if (path) out.push(`  ![${s.label} at ${fmtStamp(n.time)}](${path})`);
+      }
+    }
+  }
   return out.join("\n") + "\n";
 }
