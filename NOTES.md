@@ -1,3 +1,8 @@
+> **Update (Aggy Exegesis merge):** the Tauri shell has been removed in favour of a web/PWA build
+> (static GitHub Pages site, installable PWA, and a single-file Claude Artifact build). Everything below
+> that talks about Tauri, Rust, the OS keychain, `src-tauri/` or Cloudflare Pages describes the old desktop
+> app and is kept for history only; `git log` still has the Rust code. See README.md for how the app works now.
+
 # Review App — build notes
 
 ## U1: the file-path question (proved first)

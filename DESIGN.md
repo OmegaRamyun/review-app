@@ -1,3 +1,9 @@
+> **Update (Aggy Exegesis merge):** this sketch describes the original Tauri desktop design. The app is now
+> **Aggy Exegesis**: a static web app / installable PWA plus a single-file Claude Artifact build, merged with the
+> single-file review tool (3Cs + Good/Bad/Ugly AI draft, multi-track OBS audio roles, Clean clips). The bucket
+> model, AI-draft guardrails, review page, library/queue and Compression Protocol clip presets carry over;
+> Tauri, the OS keychain, the Range server and Cloudflare publishing are gone. See README.md.
+
 # Review App — Design Sketch
 
 Working title: **Review App** (name still open). A Windows desktop app for reviewing many games in rapid succession — demo-day speed, HG101/GameFAQs-grade output.

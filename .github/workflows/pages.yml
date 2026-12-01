@@ -1,0 +1,41 @@
+name: Deploy to GitHub Pages
+
+# Builds the site and publishes dist/ to the gh-pages branch, which GitHub Pages
+# serves at https://<owner>.github.io/<repo>/ (Settings → Pages → Deploy from a
+# branch → gh-pages / root, if it isn't picked up automatically).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm run build:artifact
+      - name: Add the single-file Claude Artifact build and disable Jekyll
+        run: |
+          cp dist-artifact/aggy-exegesis.html dist/aggy-exegesis-artifact.html
+          touch dist/.nojekyll
+      - name: Publish dist/ to gh-pages
+        run: |
+          cd dist
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Deploy ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages

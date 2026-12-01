@@ -55,8 +55,9 @@ export function parseReview(json: string | null): ReviewFile {
 const ORDER = [...FULL_BUCKETS, ...RAPID_BUCKETS].map((b) => b.id);
 
 /** Buckets that get a section: those with points, current mode's order first, then any other-mode buckets. */
-export function sectionBuckets(mode: Mode, points: readonly Point[]): string[] {
+export function sectionBuckets(mode: Mode, points: readonly Point[], review?: Pick<ReviewFile, "sections"> | null): string[] {
   const used = new Set(points.map((p) => p.bucket));
+  if (review) for (const [b, s] of Object.entries(review.sections)) if (s.prose.trim()) used.add(b);
   const mine = bucketsFor(mode).map((b) => b.id).filter((id) => used.has(id));
   const rest = [...used].filter((id) => !mine.includes(id))
     .sort((a, b) => (ORDER.indexOf(a) + 1 || 999) - (ORDER.indexOf(b) + 1 || 999));
@@ -241,7 +242,7 @@ footer{margin-top:.8rem;font-size:.75rem;color:#555;border-top:1px dashed #888;p
 /** The whole styled review page as one self-contained HTML document (no scripts). */
 export function renderPage(input: PageInput): string {
   const { review, mode } = input;
-  const buckets = sectionBuckets(mode, input.points);
+  const buckets = sectionBuckets(mode, input.points, review);
   const title = input.title.trim() || "Untitled";
   const showScore = mode === "full" && review.score.trim() !== "";
   const drafts = unreviewedDrafts(review, buckets);
@@ -283,12 +284,12 @@ ${notes}
 <p class="kicker mono">${mode === "rapid" ? "DEMO-DAY QUICK TAKE" : "FULL REVIEW"} · ${esc(input.date.slice(0, 10))}${review.who_for.trim() ? ` · for ${esc(review.who_for.trim())}` : ""}</p>
 ${drafts.length ? `<p class="draft">${drafts.length} section${drafts.length === 1 ? "" : "s"} below still hold${drafts.length === 1 ? "s" : ""} unreviewed AI draft text.</p>` : ""}
 <nav><b>CONTENTS</b><ol>${toc.join("")}</ol></nav>
-${sections || '<p class="mono">(No points pinned yet — pin some on the Scrub &amp; point screen.)</p>'}
+${sections || '<p class="mono">(Nothing written yet.)</p>'}
 <section id="verdict" class="verdict">
 <h2><span class="num">[${two(buckets.length + 1)}]</span> Final word</h2>
 ${verdictRows ? `<dl>${verdictRows}</dl>` : '<p class="mono">(verdict not written yet)</p>'}
 </section>
 <div class="badges" aria-hidden="true"><span class="badge">hand<br>written</span><span class="badge b2">local<br>first</span><span class="badge b3">best viewed<br>any browser</span></div>
-<footer>hand-assembled with Review App · ${esc(input.date.slice(0, 10))}</footer>
+<footer>hand-assembled with Aggy Exegesis · ${esc(input.date.slice(0, 10))}</footer>
 </body></html>`;
 }

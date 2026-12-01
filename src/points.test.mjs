@@ -10,13 +10,14 @@ test("bucket lists match DESIGN.md exactly", () => {
   assert.deepEqual(FULL_BUCKETS.map((b) => b.label), [
     "Overview/Hook", "Character", "Controls", "Camera", "Game Feel/Juice", "Gameplay Systems",
     "Level Design/Difficulty/Pacing", "Graphical Presentation", "Audio Presentation", "Story/Writing",
-    "Performance/Technical", "Length/Value/Replay", "Context", "Verdict",
+    "Performance/Technical", "Length/Value/Replay", "Context",
+    "The Good", "The Bad", "The Ugly", "Constructive Feedback", "Open Questions", "Verdict",
   ]);
   assert.deepEqual(RAPID_BUCKETS.map((b) => b.label), [
     "Overview", "Feel (3Cs + juice)", "Systems", "Graphics", "Audio", "Verdict",
   ]);
   const ids = [...FULL_BUCKETS, ...RAPID_BUCKETS].map((b) => b.id);
-  assert.equal(new Set(ids).size, 20, "ids unique across modes");
+  assert.equal(new Set(ids).size, 25, "ids unique across modes");
   assert.equal(bucketsFor("rapid"), RAPID_BUCKETS);
   assert.equal(bucketsFor("full"), FULL_BUCKETS);
   assert.equal(bucketLabel("camera"), "Camera");

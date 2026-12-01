@@ -58,7 +58,7 @@ ul.reviews{list-style:square;padding-left:1.4rem}ul.reviews li{margin:.35rem 0}<
 <p class="kicker mono">${entries.length} review${entries.length === 1 ? "" : "s"} · newest first</p>
 ${rows.length ? `<ul class="reviews">\n${rows.join("\n")}\n</ul>` : '<p class="mono">(nothing here yet)</p>'}
 <div class="badges" aria-hidden="true"><span class="badge">hand<br>written</span><span class="badge b2">local<br>first</span><span class="badge b3">best viewed<br>any browser</span></div>
-<footer>hand-assembled with Review App</footer>
+<footer>hand-assembled with Aggy Exegesis</footer>
 </body></html>`;
 }
 

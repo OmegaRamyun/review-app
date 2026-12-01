@@ -1,7 +1,6 @@
 node_modules/
 dist/
-src-tauri/target/
-src-tauri/gen/
+dist-artifact/
 .toolchain/
 .claude/
 loop/state/

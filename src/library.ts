@@ -1,7 +1,6 @@
 // Pure Library logic: session model, status derivation, search, and the demo-day
 // queue. No DOM, no Tauri, so `node --test` can exercise it (library.test.mjs).
-// Each session is a folder under app data `sessions/<id>/`: session.json, mic-NNN.wav,
-// transcript.json/.txt, points.json, shot-*.jpg, review.json.
+// Each session is one IndexedDB record (see store.ts); `SessionSummary` is built from it.
 import { parsePoints, type Mode } from "./points";
 import { parseReview, sectionBuckets, unreviewedDrafts } from "./review";
 
@@ -31,8 +30,8 @@ export interface SessionSummary {
   recording_exists: boolean;
 }
 
-export type Status = "imported" | "transcribed" | "points pinned" | "review done" | "published";
-export const STATUSES: readonly Status[] = ["imported", "transcribed", "points pinned", "review done", "published"];
+export type Status = "imported" | "transcribed" | "points pinned" | "drafted" | "review done" | "published";
+export const STATUSES: readonly Status[] = ["imported", "transcribed", "points pinned", "drafted", "review done", "published"];
 
 export interface LibraryRow {
   session: Session;
@@ -77,11 +76,13 @@ export function deriveStatus(s: Pick<SessionSummary, "points" | "review" | "tran
   } catch { /* unreadable review.json counts as none */ }
   if (review?.publish_state === "published") return { status: "published", points };
   if (review?.publish_state === "exported") return { status: "review done", points };
-  if (review && points) {
-    const buckets = sectionBuckets(mode, pts);
+  const hasProse = !!review && Object.values(review.sections).some((x) => x.prose.trim() !== "");
+  if (review && (points || hasProse)) {
+    const buckets = sectionBuckets(mode, pts, review);
     const written = buckets.every((b) => (review.sections[b]?.prose ?? "").trim() !== "");
     if (written && review.verdict.trim() && !unreviewedDrafts(review, buckets).length) return { status: "review done", points };
   }
+  if (hasProse) return { status: "drafted", points };
   if (points) return { status: "points pinned", points };
   return { status: s.transcribed ? "transcribed" : "imported", points };
 }

@@ -1,291 +1,324 @@
 <!doctype html>
-<html lang="en" data-theme="light">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Review App</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css" />
-    <link rel="stylesheet" href="/src/style.css" />
-  </head>
-  <body>
-    <header>
-      <h1>Review App</h1>
-      <button id="nav-library" hidden>← Library</button>
-      <div id="queue-bar" class="queue-bar" hidden>
-        <span id="qb-pos"></span>
-        <button id="qb-next">Work next in queue →</button>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Aggy Exegesis</title>
+<meta name="description" content="Turn a gameplay recording with your commentary into a transcript, clips and a 3Cs review draft.">
+<meta name="theme-color" content="#0c0d11">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="3" y="5" width="26" height="17" rx="3"/><path d="M8 5v17M24 5v17M3 11h5M3 16h5M24 11h5M24 16h5"/><path d="M10 27l3-5h9l-3 5z" fill="currentColor"/></svg><span>Aggy Exegesis</span></div>
+    <span id="modeChip" class="chip"><i></i><span id="modeTxt">Starting…</span></span>
+    <div class="grow"></div>
+    <button id="nextBtn" class="btn primary" type="button" hidden>Work next →</button>
+    <button id="libBtn" class="btn" type="button">Library<span class="n" id="nLib"></span></button>
+    <button id="installBtn" class="btn primary" type="button" hidden>Install as app</button>
+    <button id="permBtn" class="btn primary" type="button" hidden>Allow file &amp; command access</button>
+    <button id="kbBtn" class="btn" type="button" aria-expanded="false" aria-controls="kbPop">Keyboard</button>
+    <button id="setBtn" class="btn" type="button">Settings</button>
+    <div id="kbPop" class="pop" hidden role="dialog" aria-label="Keyboard shortcuts">
+      <h3>Keyboard shortcuts</h3>
+      <dl>
+        <dt><kbd>Space</kbd></dt><dd>Play / pause</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Seek 5s (Shift: 1s)</dd>
+        <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>Frame step (paused)</dd>
+        <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Save preset clip ending now</dd>
+        <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Set clip in / out</dd>
+        <dt><kbd>C</kbd></dt><dd>Save in→out clip</dd>
+        <dt><kbd>P</kbd></dt><dd>Pin a point at the playhead</dd>
+        <dt><kbd>M</kbd></dt><dd>Add marker (Enter to save)</dd>
+      </dl>
+      <p class="muted" style="margin:8px 0 0;font-size:12px">Shortcuts are optional. Every action also has a button.</p>
+    </div>
+  </header>
+  <div id="notice" class="notice" hidden><span id="noticeTxt"></span><button id="noticeBtn" class="btn sm" type="button" hidden></button></div>
+
+  <section id="empty">
+    <div id="drop" tabindex="0" role="button" aria-label="Choose a video or drop it here">
+      <span class="hero-mark hero-mark-tl" aria-hidden="true">+</span><span class="hero-mark hero-mark-tr" aria-hidden="true">✦</span><span class="hero-mark hero-mark-bl" aria-hidden="true">·</span><span class="hero-mark hero-mark-br" aria-hidden="true">+</span>
+      <h1>Offer thy playthrough, anon.</h1>
+      <p>Thy OBS recording, MKV or MP4. Choose it, or lay it upon this window.</p>
+      <p><button id="pickBtn" class="btn primary big" type="button">Choose video</button></p>
+      <p class="muted small">Your video never leaves your computer. Drop several at once to queue them for demo day.</p>
+    </div>
+    <ol class="stepstrip">
+      <li><b>01</b><span>Load your recording</span></li>
+      <li><b>02</b><span>Transcribe your rambling</span></li>
+      <li><b>03</b><span>Pin points, draft the review</span></li>
+      <li><b>04</b><span>Export clips &amp; the review page</span></li>
+    </ol>
+    <div id="recent" class="card" hidden>
+      <div class="row"><b>Continue where you left off</b><div class="grow"></div><button id="recentAll" class="btn sm" type="button">Open library</button></div>
+      <div id="recentList" class="list"></div>
+    </div>
+  </section>
+
+  <main id="main" hidden>
+    <div id="left" class="col">
+      <div class="card fileinfo">
+        <span class="name" id="fName"></span>
+        <span class="muted mono" id="fMeta"></span>
+        <button id="changeBtn" class="btn sm" type="button">Open another video</button>
       </div>
-      <details id="settings">
-        <summary>Settings</summary>
-        <label>Transcription provider
-          <select id="tr-provider">
-            <option value="deepgram">Deepgram</option>
-            <option value="openai">OpenAI</option>
-            <option value="groq">Groq</option>
-            <option value="local">Local Whisper — on-device, no key</option>
-          </select>
-        </label>
-        <div id="tr-key-rows">
-          <label><span id="tr-key-label">Deepgram API key</span>
-            <a id="tr-key-link" href="https://console.deepgram.com/" target="_blank" rel="noreferrer">get a key ↗</a>
-            <input id="tr-key" type="password" autocomplete="off" placeholder="paste once — stored in the OS keychain" />
-          </label>
-          <span id="tr-key-shared" class="hint" hidden>Same key as the OpenAI AI draft provider — one key, both features.</span>
-          <button id="tr-save">Save key</button>
-          <button id="tr-clear">Forget key</button>
-          <span id="tr-status"></span>
-          <label><span id="tr-model-label">Deepgram model</span> <input id="tr-model" type="text" placeholder="nova-3" /></label>
-        </div>
-        <div id="tr-local-rows" hidden>
-          <label>Local Whisper model
-            <select id="tr-local-model">
-              <option value="Xenova/whisper-tiny">whisper-tiny (~70 MB download, fastest)</option>
-              <option value="Xenova/whisper-base">whisper-base (~140 MB download)</option>
-              <option value="Xenova/whisper-small">whisper-small (~510 MB download, most accurate, slowest)</option>
-            </select>
-          </label>
-          <p class="hint">The model downloads on first use (then stays cached) and runs on-device — no key, no upload.</p>
-        </div>
-        <hr />
-        <label>AI draft provider (Assemble screen — optional)
-          <select id="ai-provider">
-            <option value="gemini">Gemini</option>
-            <option value="claude">Claude</option>
-            <option value="openai">OpenAI</option>
-            <option value="openai_compat">OpenAI Compatible — NanoGPT, OpenRouter, local…</option>
-          </select>
-        </label>
-        <label><span id="ai-key-label">Gemini API key</span>
-          <a id="ai-key-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">get a key ↗</a>
-          <input id="ai-key" type="password" autocomplete="off" placeholder="paste once — stored in the OS keychain" />
-        </label>
-        <button id="ai-save">Save key</button>
-        <button id="ai-clear">Forget key</button>
-        <span id="ai-status"></span>
-        <label><span id="ai-model-label">Gemini model</span> <input id="ai-model" type="text" placeholder="gemini-2.5-flash" /></label>
-        <label id="ai-base-row" hidden>Base URL <input id="ai-base" type="text" placeholder="https://nano-gpt.com/api/v1" /></label>
-        <hr />
-        <label>Cloudflare API token (Publish — needs Account › Cloudflare Pages › Edit)
-          <input id="cf-key" type="password" autocomplete="off" placeholder="paste once — stored in the OS keychain" />
-        </label>
-        <button id="cf-save">Save token</button>
-        <button id="cf-clear">Forget token</button>
-        <span id="cf-status"></span>
-        <label>Cloudflare account ID <input id="cf-account" type="text" placeholder="32 hex chars, from the dashboard URL" /></label>
-        <label>Pages project name <input id="cf-project" type="text" placeholder="e.g. reviews (created on first publish if missing)" /></label>
-        <label>Site URL (optional — custom domain; default is the project's pages.dev address)
-          <input id="cf-site" type="text" placeholder="https://reviews.pages.dev" /></label>
-      </details>
-    </header>
-
-    <!-- 0. Library -->
-    <section id="screen-library" class="screen">
-      <div class="lib-toolbar">
-        <div class="lib-actions">
-          <button id="lib-pick">Pick recordings</button>
-          <label>Event <input id="lib-event" type="text" placeholder="e.g. Demo Day Nov 2026" /></label>
-          <label><input id="lib-demo" type="checkbox" /> Demo-day mode (rapid review + queue)</label>
-        </div>
-        <div class="lib-search-box">
-          <input id="lib-search" type="search" placeholder="Search by game or event…" />
-          <span id="lib-count"></span>
+      <div id="remuxBanner" class="banner" hidden>
+        <b>This video won't play in the browser as-is.</b>
+        <span class="muted">Press the button to make a playable copy. It keeps full quality (no re-encode), but holds the whole file in memory, so very large recordings may be slow or fail. Transcribing and clips still work without it.</span>
+        <span class="muted">To avoid this next time: OBS → Settings → Advanced → Recording → tick "Automatically remux to MP4".</span>
+        <div class="row"><button id="remuxBtn" class="btn primary" type="button">Make it playable (lossless)</button><span id="remuxPct" class="mono muted"></span></div>
+      </div>
+      <div class="vwrap"><video id="video" playsinline preload="metadata"></video></div>
+      <div id="markerBar" class="card" hidden>
+        <label for="markerNote" class="lbl">Marker at <span id="markerAt" class="mono"></span></label>
+        <input id="markerNote" type="text" placeholder="Note (Enter to save, Esc to cancel)" autocomplete="off">
+        <button id="markerSave" class="btn primary sm" type="button">Add</button>
+        <button id="markerCancel" class="btn sm" type="button">Cancel</button>
+      </div>
+      <div class="ctl">
+        <button id="playBtn" class="btn" type="button" aria-label="Play or pause" style="min-width:76px">Play</button>
+        <span class="mono"><span id="tNow">0:00</span> / <span id="tTot">0:00</span></span>
+        <button id="pinBtn" class="btn sm" type="button" title="Pin a review point at the playhead (P)">Pin point <kbd>P</kbd></button>
+        <div class="grow"></div>
+        <label for="listen" class="lbl" id="listenLbl" hidden>Listen</label>
+        <select id="listen" hidden><option value="mixed">Mixed</option><option value="game">Game</option><option value="voice">Voice</option></select>
+        <label for="speed" class="lbl">Speed</label>
+        <select id="speed"><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+      </div>
+      <div id="tlwrap"><canvas id="tl" aria-label="Timeline: click or drag to seek" role="slider" tabindex="0"></canvas></div>
+      <div class="legend"><span>Ticks: transcript</span><span>Dots: points</span><span>Pins: markers</span><span>Filled: saved clips</span><span>Outlined: suggested clips</span></div>
+      <div class="card">
+        <div class="clipbar" id="clipbar"></div>
+        <div class="row" style="margin-top:6px"><span class="lbl" id="audLbl">Clip audio</span>
+          <div class="seg3" role="group" aria-labelledby="audLbl" id="audioSeg">
+            <button type="button" id="aud-clean" data-m="clean" aria-pressed="false">Clean (game audio only)</button>
+            <button type="button" id="aud-commentary" data-m="commentary" aria-pressed="false">With commentary</button>
+            <button type="button" id="aud-all" data-m="all" aria-pressed="false">All tracks</button>
+          </div></div>
+        <div class="row" style="margin-top:6px">
+          <button id="inBtn" class="btn sm" type="button">In [</button>
+          <button id="outBtn" class="btn sm" type="button">Out ]</button>
+          <span class="mono muted" id="rangeTxt">in – / out –</span>
+          <button id="saveRange" class="btn sm" type="button">Save in→out</button>
+          <button id="markBtn" class="btn sm" type="button">Add marker <kbd>M</kbd></button>
+          <span class="pill" id="modePill"></span>
         </div>
       </div>
+      <div class="card" id="tracksPanel" hidden>
+        <div class="row"><b>Audio tracks</b><div class="grow"></div><button id="obsBtn" class="btn sm" type="button" aria-expanded="false" aria-controls="obsPop">OBS setup</button></div>
+        <div id="roleList"></div>
+        <div id="obsPop" class="helpbox" hidden>
+          <p style="margin:0 0 6px"><b>Record your voice on its own track</b> so transcripts are clean and clips can be exported without your commentary.</p>
+          <ol style="margin:0;padding-left:18px">
+            <li>Settings → Output → Output Mode: <b>Advanced</b> → Recording tab → tick Audio Tracks <b>1, 2 and 3</b>.</li>
+            <li>Edit → Advanced Audio Properties (cog in the Audio Mixer) → Mic/Aux: tracks <b>1 + 2</b> only. Desktop Audio / game capture: tracks <b>1 + 3</b> only.</li>
+            <li>Keep recording to <b>MKV</b> (safe if OBS crashes) and tick Settings → Advanced → Recording → <b>"Automatically remux to MP4"</b>. The MP4 keeps all tracks and plays everywhere.</li>
+            <li>Optional: name the tracks under Settings → Output → Audio (Track 1 "Mixed", 2 "Mic", 3 "Game") so this app labels them for you.</li>
+          </ol>
+          <p style="margin:6px 0 0"><a href="./obs-profile.zip" id="obsZip" download>Download a ready-made OBS profile</a> (Profile → Import in OBS).</p>
+        </div>
+      </div>
+      <div class="card">
+        <ol class="steps" id="steps">
+          <li data-s="extract"><i></i>Extract audio</li>
+          <li data-s="transcribe"><i></i>Transcribe</li>
+          <li data-s="draft"><i></i>Draft review</li>
+        </ol>
+        <div class="row">
+          <div class="field" style="flex:1 1 200px"><label for="audioTrack">Audio track to transcribe</label><select id="audioTrack"></select></div>
+          <div class="field" style="flex:1 1 200px"><label for="qProv">Transcribe with</label><select id="qProv"></select></div>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button id="goBtn" class="btn primary big" type="button">Transcribe</button>
+          <button id="cancelBtn" class="btn warnbtn" type="button" hidden>Cancel</button>
+          <button id="trImport2" class="btn" type="button">…or import subtitles (.srt / .vtt / .txt)</button>
+        </div>
+        <div id="whyNot" class="why" hidden></div>
+        <div class="bar"><div id="barFill"></div></div>
+        <div id="statusTxt" class="muted" role="status" aria-live="polite">Ready.</div>
+        <div id="hwBox" class="helpbox" hidden></div>
+        <div class="muted small" style="margin-top:6px">Your video never leaves your computer. Only the extracted audio is sent to the transcription service you pick (in-browser Whisper sends nothing).</div>
+      </div>
+    </div>
 
-      <div id="lib-drop" class="drop">Drop OBS recordings here (or click Pick recordings above)</div>
-      <p id="lib-status" class="hint"></p>
-      <p id="lib-error" class="error"></p>
-
-      <div id="queue-box" class="queue-box" hidden>
-        <div class="q-header">
-          <strong>Demo-day queue:</strong> <span id="q-summary"></span>
-          <div class="q-actions">
-            <button id="q-next">Work next →</button>
-            <button id="q-clear">Clear finished</button>
+    <aside id="right">
+      <div class="tabs" role="tablist" aria-label="Panels">
+        <button id="tabT" role="tab" aria-selected="true" aria-controls="pT" data-tab="T">Transcript<span class="n" id="nT"></span></button>
+        <button id="tabP" role="tab" aria-selected="false" aria-controls="pP" data-tab="P">Points<span class="n" id="nP"></span></button>
+        <button id="tabR" role="tab" aria-selected="false" aria-controls="pR" data-tab="R">Review<span class="n" id="nR"></span></button>
+        <button id="tabC" role="tab" aria-selected="false" aria-controls="pC" data-tab="C">Clips<span class="n" id="nC"></span></button>
+        <button id="tabM" role="tab" aria-selected="false" aria-controls="pM" data-tab="M">Markers<span class="n" id="nM"></span></button>
+      </div>
+      <div id="pT" class="panel" role="tabpanel" aria-labelledby="tabT">
+        <div class="row">
+          <input id="trSearch" type="text" placeholder="Search transcript" aria-label="Search transcript" style="flex:1 1 140px" autocomplete="off">
+          <button id="trImport" class="btn sm" type="button">Import</button>
+          <button id="trSrt" class="btn sm" type="button">Export SRT</button>
+          <button id="trCopy" class="btn sm" type="button">Copy text</button>
+          <input id="trFile" type="file" accept=".srt,.vtt,.txt,text/plain" hidden>
+        </div>
+        <div class="row small"><label for="pinTo" class="lbl">Pin lines to</label><select id="pinTo" style="width:auto;flex:1 1 160px"></select></div>
+        <div id="segList" class="scroller"></div>
+        <div class="muted small">Click a time to jump there. "Pin" turns a line into a review point. Double-click text to fix a mistake.</div>
+      </div>
+      <div id="pP" class="panel" role="tabpanel" aria-labelledby="tabP" hidden>
+        <div class="row">
+          <label for="ptFilter" class="lbl">Show</label><select id="ptFilter" style="width:auto;flex:1 1 140px"></select>
+          <button id="ptAdd" class="btn sm primary" type="button">Pin point at playhead</button>
+        </div>
+        <div id="ptList" class="scroller list"></div>
+      </div>
+      <div id="pR" class="panel" role="tabpanel" aria-labelledby="tabR" hidden>
+        <div class="scroller rv">
+          <div class="row"><span class="lbl" id="modeLbl">Review type</span>
+            <div class="seg3" role="group" aria-labelledby="modeLbl" id="modeSeg">
+              <button type="button" data-mode="full" aria-pressed="true">Full review</button>
+              <button type="button" data-mode="rapid" aria-pressed="false">Demo-day quick take</button>
+            </div></div>
+          <div class="grid2">
+            <div class="field"><label for="gameTitle">Game title</label><input id="gameTitle" type="text" autocomplete="off"></div>
+            <div class="field"><label for="event">Event (optional)</label><input id="event" type="text" autocomplete="off" placeholder="e.g. Demo Day 64"></div>
+            <div class="field"><label for="whoFor">Who it's for</label><input id="whoFor" type="text" autocomplete="off" placeholder="e.g. fans of tight platformers"></div>
+            <div class="field" id="scoreField"><label for="score">Score (only you set this)</label><input id="score" type="text" autocomplete="off" placeholder="e.g. 7/10 — leave blank for none"></div>
           </div>
-        </div>
-        <ol id="q-list" class="q-list"></ol>
-      </div>
-
-      <table class="lib-table">
-        <thead>
-          <tr>
-            <th>Game title</th>
-            <th>Event</th>
-            <th>Date</th>
-            <th>Length</th>
-            <th>Status</th>
-            <th>Points</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody id="lib-rows"></tbody>
-      </table>
-      <p id="lib-empty" class="hint" hidden>No sessions found. Drop recordings above or click Pick recordings.</p>
-    </section>
-
-    <!-- 1. Import -->
-    <section id="screen-import" class="screen" hidden>
-      <div id="drop" class="drop">Drop an OBS MKV here</div>
-      <div id="import-info" hidden>
-        <table>
-          <tr><th>File</th><td id="i-name"></td></tr>
-          <tr><th>Path</th><td id="i-path"></td></tr>
-          <tr><th>Size</th><td id="i-size"></td></tr>
-          <tr><th>Duration</th><td id="i-dur"></td></tr>
-          <tr><th>Resolution</th><td id="i-res"></td></tr>
-        </table>
-        <fieldset>
-          <legend>Mic track (transcribed — nothing else is sent)</legend>
-          <div id="i-tracks"></div>
-        </fieldset>
-        <button id="b-transcribe">Transcribe</button>
-      </div>
-      <p id="import-error" class="error"></p>
-    </section>
-
-    <!-- 2. Transcribe -->
-    <section id="screen-transcribe" class="screen" hidden>
-      <progress id="t-bar" max="1" value="0"></progress>
-      <p id="t-status"></p>
-      <p id="t-error" class="error"></p>
-      <button id="t-retry" hidden>Retry</button>
-      <button id="t-next" hidden>Scrub &amp; point →</button>
-    </section>
-
-    <!-- 3. Scrub & point -->
-    <section id="screen-scrub" class="screen" hidden>
-      <div class="scrub">
-        <div class="player">
-          <video id="video" controls preload="metadata"></video>
-          <div class="transport">
-            <button id="v-back">−5s</button>
-            <button id="v-play">Play/Pause</button>
-            <button id="v-fwd">+5s</button>
-            <select id="v-speed">
-              <option value="0.5">0.5×</option><option value="1" selected>1×</option>
-              <option value="1.5">1.5×</option><option value="2">2×</option>
-            </select>
-            <span id="v-time">0:00</span>
-            <button id="v-shot" title="Grab the current frame into the point being composed">Screenshot</button>
+          <div class="field"><label for="verdict">Your one-line verdict</label><input id="verdict" type="text" autocomplete="off" placeholder="e.g. Great feel, needs a camera pass"></div>
+          <div class="field"><label for="notes">Extra notes for the AI (optional)</label><textarea id="notes" rows="2" placeholder="e.g. Played on controller, build 0.3"></textarea></div>
+          <div class="row">
+            <button id="draftBtn" class="btn primary big" type="button">Begin the exegesis</button>
+            <span class="muted small" id="draftInfo"></span>
           </div>
-          <div class="clipbar" title="Compress clip: Compression Protocol presets over the marked range">
-            <button id="k-in" title="Mark the clip's In at the current time">Mark In</button>
-            <button id="k-in-t" class="linkish" title="Jump to In">–</button>
-            <button id="k-out" title="Mark the clip's Out at the current time">Mark Out</button>
-            <button id="k-out-t" class="linkish" title="Jump to Out">–</button>
-            <label title="Also render Horizontal 1920×1080, Vertical 1080×1920 and Square 1080×1080 at 8 Mbps"><input type="checkbox" id="k-socials"> Socials pack</label>
-            <select id="k-bg" title="How the Socials shapes are filled (Discord/4chan always keep the clip's shape)">
-              <option value="fit" selected>Fit (black bars)</option>
-              <option value="fill">Fill (crop)</option>
-              <option value="gradient">Gradient bars</option>
-            </select>
-            <button id="k-go">Compress clip</button>
+          <div id="draftWhy" class="why" hidden></div>
+          <div id="draftBanner" class="banner" hidden>
+            <span id="draftBannerTxt"></span>
+            <div class="row"><button id="signAll" class="btn sm" type="button">Mark all as reviewed</button></div>
           </div>
-          <p id="k-status" class="hint"></p>
-          <ul id="k-files" class="k-files"></ul>
-          <p id="v-error" class="error"></p>
-        </div>
-        <ol id="lines" class="lines"></ol>
-
-        <!-- point composer -->
-        <div class="composer-box">
-          <p id="c-empty" class="hint">Pin a transcript line (📌) to start a point.</p>
-          <form id="composer" hidden>
-            <div class="c-quote"><button type="button" id="c-time" class="linkish" title="Jump to this moment"></button> <q id="c-quote"></q></div>
-            <textarea id="c-text" rows="3" placeholder="Your point…"></textarea>
-            <div class="c-row">
-              <label>Bucket <select id="c-bucket"></select></label>
-              <button type="button" id="c-shot">Screenshot current frame</button>
-              <button type="button" id="c-shot-clear" hidden>Remove screenshot</button>
+          <div id="secList" class="list"></div>
+          <div class="card" id="exportCard">
+            <b>Export</b>
+            <div class="row" style="margin-top:6px">
+              <button id="pvBtn" class="btn sm" type="button">Preview page</button>
+              <button id="dlHtml" class="btn sm primary" type="button">Download review.html</button>
+              <button id="dlMd" class="btn sm primary" type="button">Download review.md</button>
+              <button id="dlZip" class="btn sm" type="button">Download review site (.zip)</button>
             </div>
-            <img id="c-thumb" class="thumb" alt="screenshot" hidden />
-            <div class="c-row">
-              <button type="submit" id="c-save">Save point</button>
-              <button type="button" id="c-cancel">Cancel</button>
-              <span id="c-status"></span>
+            <div class="row" style="margin-top:6px">
+              <button id="cpItch" class="btn sm" type="button">Copy itch.io comment</button>
+              <button id="cpMd" class="btn sm" type="button">Copy as Markdown</button>
             </div>
-          </form>
-        </div>
-
-        <!-- points list -->
-        <div class="points">
-          <div class="p-bar">
-            <label>Mode <select id="s-mode">
-              <option value="full">Full (14 buckets)</option>
-              <option value="rapid">Rapid / demo day (6)</option>
-            </select></label>
-            <label>Filter <select id="p-filter"></select></label>
-            <span id="p-count"></span>
-            <button id="b-assemble">Assemble →</button>
+            <div id="exportWhy" class="why" hidden></div>
           </div>
-          <ol id="p-list" class="p-list"></ol>
         </div>
       </div>
-    </section>
+      <div id="pC" class="panel" role="tabpanel" aria-labelledby="tabC" hidden>
+        <div class="row"><button id="saveAll" class="btn sm" type="button">Export all suggested</button><span class="muted small" id="clipDest"></span></div>
+        <div id="clipList" class="scroller list"></div>
+      </div>
+      <div id="pM" class="panel" role="tabpanel" aria-labelledby="tabM" hidden>
+        <div id="mkList" class="scroller list"></div>
+        <div class="row"><button id="ytCopy" class="btn sm" type="button">Copy YouTube chapters</button><button id="mkSave" class="btn sm" type="button">Save chapters.txt</button></div>
+      </div>
+    </aside>
+  </main>
 
-    <!-- 4. Assemble -->
-    <section id="screen-assemble" class="screen" hidden>
-      <div class="assemble">
-        <div class="a-editor">
-          <div class="a-bar">
-            <button id="a-back">← Scrub &amp; point</button>
-            <button id="a-publish">Publish →</button>
-            <button id="a-draft" title="Send the buckets and points to Gemini; fills empty sections with draft prose you then edit">AI draft (Gemini)</button>
-            <span id="a-status"></span>
-          </div>
-          <fieldset class="a-settings">
-            <legend>Review settings</legend>
-            <label>Game title <input id="r-title" type="text" /></label>
-            <label>Mode <select id="r-mode">
-              <option value="full">Full review</option>
-              <option value="rapid">Rapid / demo day (no score)</option>
-            </select></label>
-            <label>Verdict <input id="r-verdict" type="text" placeholder="e.g. Wishlist it — the grapple alone is worth the hour" /></label>
-            <label>Who it's for <input id="r-who" type="text" placeholder="e.g. people who liked Celeste's assist mode" /></label>
-            <label id="r-score-row">Score (full mode only, optional) <input id="r-score" type="text" placeholder="e.g. 7/10" /></label>
-          </fieldset>
-          <p id="a-draft-warning" class="draft-warning" hidden></p>
-          <div id="a-sections"></div>
+  <div id="library" class="drawer" hidden>
+    <div class="drawerPanel" role="dialog" aria-modal="true" aria-labelledby="libTitle">
+      <div class="row"><h2 id="libTitle">Library</h2><div class="grow"></div><button id="libClose" class="btn" type="button">Done</button></div>
+      <div class="row">
+        <button id="libAdd" class="btn primary" type="button">Add recordings…</button>
+        <button id="libImport" class="btn" type="button">Import project file</button>
+        <button id="libExport" class="btn" type="button">Export this project</button>
+        <input id="projFile" type="file" accept=".json,application/json" hidden>
+      </div>
+      <section>
+        <h4 class="sec">Demo-day queue</h4>
+        <div id="queueList" class="list"></div>
+      </section>
+      <section>
+        <h4 class="sec">All sessions</h4>
+        <input id="libSearch" type="text" placeholder="Search by game or event" aria-label="Search sessions" autocomplete="off">
+        <div id="libList" class="list" style="margin-top:8px"></div>
+      </section>
+      <div class="helpbox small">Sessions are saved in this browser automatically. Browsers can't reopen a video by themselves, so after a reload you'll be asked to pick the recording again. Use <b>Export this project</b> to keep a backup or move to another computer.</div>
+    </div>
+  </div>
+
+  <div id="preview" class="drawer" hidden>
+    <div class="drawerPanel wide" role="dialog" aria-modal="true" aria-label="Review page preview">
+      <div class="row"><h2>Preview</h2><div class="grow"></div><button id="pvClose" class="btn" type="button">Close</button></div>
+      <iframe id="pvFrame" title="Review page preview" sandbox=""></iframe>
+    </div>
+  </div>
+
+  <div id="settings" class="drawer" hidden>
+    <div class="drawerPanel" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+      <div class="row"><h2 id="setTitle">Settings</h2><div class="grow"></div><button id="setClose" class="btn" type="button">Done</button></div>
+      <div class="helpbox" id="setNote"></div>
+      <fieldset><legend>Transcription</legend>
+        <div class="field"><label for="sTProv">Provider</label><select id="sTProv"></select><span class="muted small" id="tPrice"></span></div>
+        <div id="browserBox" class="field">
+          <label for="sBModel">Whisper model</label><select id="sBModel"></select>
+          <div class="helpbox" id="hwNote"></div>
         </div>
-        <iframe id="a-preview" class="a-preview" title="Styled page preview" sandbox="allow-same-origin"></iframe>
-      </div>
-    </section>
-
-    <!-- 5. Publish -->
-    <section id="screen-publish" class="screen" hidden>
-      <div class="publish">
-        <div class="a-bar"><button id="pb-back">← Assemble</button> <span id="pb-state" class="mono"></span></div>
-        <p id="pb-draft-warning" class="draft-warning" hidden></p>
-        <label id="pb-override-row" hidden><input id="pb-override" type="checkbox" /> Export anyway — the page keeps its red "AI DRAFT" marks</label>
-        <fieldset>
-          <legend>1. Export the page</legend>
-          <p class="hint">Writes the styled page and its screenshots into the local site folder. That folder is what gets
-            published — or drag it into Cloudflare's dashboard (Workers &amp; Pages → your project → Create deployment) to upload by hand.</p>
-          <button id="pb-export">Save files locally</button>
-          <span id="pb-export-status"></span>
-          <p class="mono path"><span id="pb-dir"></span></p>
-        </fieldset>
-        <fieldset>
-          <legend>2. Publish to Cloudflare Pages</legend>
-          <p class="hint">Uploads the whole site folder (every exported review + the front page) as a new production
-            deployment of your Pages project. Only happens when you click — twice.</p>
-          <button id="pb-publish">Publish to Cloudflare Pages</button>
-          <span id="pb-publish-status"></span>
-          <p class="mono"><a id="pb-url" target="_blank" rel="noopener"></a></p>
-        </fieldset>
-        <fieldset>
-          <legend>3. Itch comment (paste it yourself — the app never posts)</legend>
-          <textarea id="pb-comment" rows="7"></textarea>
-          <div class="c-row">
-            <button id="pb-copy">Copy</button>
-            <button id="pb-regen" title="Rebuild from the overview, verdict and link (replaces your edits)">Regenerate</button>
-            <span id="pb-copy-status"></span>
-          </div>
-        </fieldset>
-      </div>
-    </section>
-
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+        <div class="field" id="rowTUrl"><label for="sTUrl">Endpoint URL (OpenAI-compatible transcription)</label><input id="sTUrl" type="url" placeholder="https://…/v1/audio/transcriptions" autocomplete="off"></div>
+        <div class="field" id="rowTKey"><label for="sTKey">API key <a id="tKeyLink" target="_blank" rel="noopener" hidden>Get a key</a></label>
+          <div class="row" style="flex-wrap:nowrap"><input id="sTKey" type="password" autocomplete="off" spellcheck="false"><button id="sTKeyShow" class="btn sm" type="button" aria-pressed="false">Show</button></div></div>
+        <div class="grid2">
+          <div class="field" id="rowTModel"><label for="sTModel">Model</label><input id="sTModel" type="text" autocomplete="off"></div>
+          <div class="field"><label for="sTLang">Language (blank = auto, e.g. en)</label><input id="sTLang" type="text" autocomplete="off"></div>
+        </div>
+        <div class="muted small">Prices are rough 2025 list prices; check the provider.</div>
+        <div id="localBox" class="field">
+          <label for="sLocalPreset">Whisper command preset</label>
+          <div class="row"><select id="sLocalPreset" style="flex:1 1 200px"><option value="">Custom</option><option value="wcpp">whisper.cpp</option><option value="fw">faster-whisper</option><option value="ow">OpenAI Whisper</option></select>
+          <div class="field" style="width:110px"><label for="sAudioFmt">Audio format</label><select id="sAudioFmt"><option value="wav">wav</option><option value="ogg">ogg</option></select></div></div>
+          <label for="sLocalCmd">Command template</label><textarea id="sLocalCmd" rows="3" spellcheck="false"></textarea>
+          <div class="helpbox">Placeholders: <code>{audio}</code>, <code>{outdir}</code>, <code>{outbase}</code>. The command must write an <code>.srt</code>. Install whisper.cpp (<code>whisper-cli</code> + a <code>ggml</code> model; needs wav), or <code>pip install whisper-ctranslate2</code> / <code>pip install openai-whisper</code> (both need ffmpeg).</div>
+        </div>
+      </fieldset>
+      <fieldset><legend>Review AI</legend>
+        <div class="field"><label for="sRProv">Provider</label><select id="sRProv"></select><span class="muted small" id="rNote"></span></div>
+        <div class="field" id="rowRBase"><label for="sRBase">Base URL</label><input id="sRBase" type="url" autocomplete="off"></div>
+        <div class="field" id="rowRKey"><label for="sRKey">API key <a id="rKeyLink" target="_blank" rel="noopener" hidden>Get a key</a></label>
+          <div class="row" style="flex-wrap:nowrap"><input id="sRKey" type="password" autocomplete="off" spellcheck="false"><button id="sRKeyShow" class="btn sm" type="button" aria-pressed="false">Show</button></div></div>
+        <div class="field" id="rowRModel"><label for="sRModel">Model</label><input id="sRModel" type="text" autocomplete="off"><span class="muted small">Default model names may go out of date. If the provider says the model doesn't exist, put a current one here.</span></div>
+        <div class="grid2">
+          <div class="field"><label for="sStyle">Review style</label><select id="sStyle"><option value="dev">Developer feedback (constructive)</option><option value="consumer">Consumer review</option><option value="playtest">Playtest report</option></select></div>
+          <div class="field"><label for="sLength">Length</label><select id="sLength"><option value="short">Short</option><option value="standard">Standard</option><option value="long">Long</option></select></div>
+        </div>
+        <div class="field"><label for="sSite">Your review site address (optional, for the itch.io comment link)</label><input id="sSite" type="url" placeholder="https://you.github.io/reviews" autocomplete="off"></div>
+      </fieldset>
+      <fieldset><legend>Clips</legend>
+        <div class="grid4">
+          <div class="field"><label for="sP0">Preset 1 (s)</label><input id="sP0" type="number" min="1" max="600"></div>
+          <div class="field"><label for="sP1">Preset 2 (s)</label><input id="sP1" type="number" min="1" max="600"></div>
+          <div class="field"><label for="sP2">Preset 3 (s)</label><input id="sP2" type="number" min="1" max="600"></div>
+          <div class="field"><label for="sP3">Preset 4 (s)</label><input id="sP3" type="number" min="1" max="600"></div>
+        </div>
+        <div class="grid2">
+          <div class="field"><label for="sClipMode">Original clips</label><select id="sClipMode"><option value="lossless">Lossless (instant, starts on nearest keyframe)</option><option value="accurate">Frame-accurate (re-encodes, slower)</option></select></div>
+          <div class="field"><label for="sBg">Socials background</label><select id="sBg"><option value="fit">Fit (black bars)</option><option value="fill">Fill (crop)</option><option value="gradient">Gradient</option></select></div>
+        </div>
+      </fieldset>
+      <fieldset><legend>Saving files</legend>
+        <div id="saveWeb" class="field">
+          <span class="muted small" id="dirTxt"></span>
+          <div class="row"><button id="dirPick" class="btn sm" type="button">Save into a folder…</button><button id="dirClear" class="btn sm" type="button" hidden>Use normal downloads</button></div>
+        </div>
+        <div id="saveDesk" class="field"><label for="sOutDir">Output folder</label><input id="sOutDir" type="text" autocomplete="off"><span class="muted small">Each video gets its own folder with clips/, transcript.srt, review files and project.json.</span></div>
+      </fieldset>
+      <fieldset><legend>Your data</legend>
+        <div class="muted small">Projects, points and screenshots are stored in this browser. Clearing site data deletes them, so export important projects from the Library.</div>
+        <div class="row"><button id="wipeKeys" class="btn sm danger" type="button">Forget all API keys</button></div>
+      </fieldset>
+    </div>
+  </div>
+  <div id="toasts" aria-live="polite"></div>
+  <input id="fileIn" type="file" accept="video/*,.mkv,.mp4,.mov,.flv,.webm" multiple hidden>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
 </html>
