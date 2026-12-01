@@ -52,7 +52,7 @@ npm run build          # dist/ — static site + PWA
 npm run build:artifact # dist-artifact/aggy-exegesis.html — Claude Artifact
 ```
 
-Pushing to `main` builds and deploys `dist/` to GitHub Pages (`.github/workflows/pages.yml`). Enable it once under **Settings → Pages → Source: GitHub Actions**.
+Pushing to `main` tests, builds and publishes `dist/` to the `gh-pages` branch (`.github/workflows/pages.yml`), which GitHub Pages serves. If the site doesn't appear, set **Settings → Pages → Deploy from a branch → `gh-pages` / root** once.
 
 Layout: pure, tested logic in `src/points.ts` (buckets), `src/review.ts` (draft guardrails + review page), `src/exegesis.ts` (the AI prompt/parse), `src/providers.ts` (provider tables + response parsers + track roles), `src/library.ts` (sessions + queue), `src/publish.ts` (site index, slugs, itch comment), `src/clip.ts` (Compression Protocol presets), `src/transcript.ts`, `src/zip.ts`. Browser glue in `src/main.ts`, `src/media.ts` (Mediabunny), `src/store.ts` (IndexedDB), `src/local-whisper.ts` + `src/whisper.worker.ts` (transformers.js).
 
