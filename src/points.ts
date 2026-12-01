@@ -20,7 +20,25 @@ export const FULL_BUCKETS: readonly Bucket[] = [
   { id: "technical", label: "Performance/Technical" },
   { id: "value", label: "Length/Value/Replay" },
   { id: "context", label: "Context" },
+  { id: "good", label: "The Good" },
+  { id: "bad", label: "The Bad" },
+  { id: "ugly", label: "The Ugly" },
+  { id: "feedback", label: "Constructive Feedback" },
+  { id: "questions", label: "Open Questions" },
   { id: "verdict", label: "Verdict" },
+];
+
+/** Full-mode sections the AI always writes (the 3Cs + Good/Bad/Ugly frame), even with no points pinned there. */
+export const CORE_FULL: readonly string[] = [
+  "overview", "character", "camera", "controls", "good", "bad", "ugly", "feedback", "questions", "verdict",
+];
+
+/** Pin-menu grouping for the 19 full buckets. */
+export const BUCKET_GROUPS: readonly { label: string; ids: readonly string[] }[] = [
+  { label: "The 3Cs", ids: ["character", "camera", "controls"] },
+  { label: "Judgement", ids: ["good", "bad", "ugly", "feedback", "questions", "verdict"] },
+  { label: "Play", ids: ["overview", "feel", "systems", "level", "value"] },
+  { label: "Presentation", ids: ["graphics", "audio", "story", "technical", "context"] },
 ];
 
 /** Rapid (demo-day) mode, 6 buckets. Separate ids: "Feel" here is 3Cs + juice, not full mode's Game Feel. */

@@ -38,9 +38,9 @@ test("status ladder", () => {
   // prose + verdict on every section, no draft → done
   assert.equal(st({ points: pts(["controls"]), review: rev({ verdict: "Yes", sections: { controls: { prose: "Tight.", draft: false } } }) }), "review done");
   // unsigned AI draft holds it back
-  assert.equal(st({ points: pts(["controls"]), review: rev({ verdict: "Yes", sections: { controls: { prose: "Tight.", draft: true } } }) }), "points pinned");
+  assert.equal(st({ points: pts(["controls"]), review: rev({ verdict: "Yes", sections: { controls: { prose: "Tight.", draft: true } } }) }), "drafted");
   // a section without prose holds it back
-  assert.equal(st({ points: pts(["controls", "camera"]), review: rev({ verdict: "Yes", sections: { controls: { prose: "x", draft: false } } }) }), "points pinned");
+  assert.equal(st({ points: pts(["controls", "camera"]), review: rev({ verdict: "Yes", sections: { controls: { prose: "x", draft: false } } }) }), "drafted");
   assert.equal(st({ review: rev({ publish_state: "exported" }) }), "review done");
   assert.equal(st({ review: rev({ publish_state: "published" }) }), "published");
   assert.equal(st({ transcribed: true, points: "garbage", review: "garbage" }), "transcribed");
