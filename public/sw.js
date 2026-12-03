@@ -16,7 +16,10 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET" || url.origin !== location.origin) return;
   if (req.mode === "navigate") {
     // Network first so updates land; cached shell when offline.
-    e.respondWith(fetch(req).then((r) => { const copy = r.clone(); caches.open(CACHE).then((c) => c.put("./index.html", copy)); return r; }).catch(() => caches.match("./index.html")));
+    e.respondWith(fetch(req).then((r) => {
+      if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put("./index.html", copy)); }
+      return r;
+    }).catch(() => caches.match("./index.html")));
     return;
   }
   // Hashed build assets never change: cache first.

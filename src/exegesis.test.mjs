@@ -50,11 +50,11 @@ test("prompt shrinks to fit: merges lines, then cuts with a warning", () => {
 
 test("parseExegesis tolerates fences and chatter, keeps only asked sections, cleans clips/chapters", () => {
   const raw = 'Sure! Here you go:\n```json\n' + JSON.stringify({
-    sections: { camera: "Clips into walls [1:15].", controls: ["- tight", "- responsive"], bogus: "x", good: "" },
+    sections: { camera: "Clips into walls [1:15].", controls: ["- tight", "- responsive"], bogus: "x", good: "", bad: [] },
     chapters: [{ t: "1:30", title: "Boss" }, { t: "0:00", title: "Start" }, { t: "nope", title: "bad" }],
     clips: [{ start: "1:10", end: "3:00", title: "Camera", why: "shows the bug" }, { start: "2:00", end: "1:00", title: "backwards" }],
   }) + "\n```\nHope that helps";
-  const r = X.parseExegesis(raw, ["camera", "controls", "good"], 600);
+  const r = X.parseExegesis(raw, ["camera", "controls", "good", "bad"], 600);
   assert.deepEqual(Object.keys(r.sections), ["camera", "controls"]);
   assert.equal(r.sections.controls, "- tight\n- responsive");
   assert.deepEqual(r.chapters.map((c) => c.t), [0, 90]);

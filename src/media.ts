@@ -139,15 +139,19 @@ function toJpeg(canvas: HTMLCanvasElement | OffscreenCanvas): Promise<Blob> {
 }
 
 /** The frame on screen as a JPEG (falls back to decoding it with Mediabunny when the <video> can't be drawn). */
-export async function grabFrame(video: HTMLVideoElement, file: Blob): Promise<{ blob: Blob; time: number }> {
-  const time = video.currentTime;
-  if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0) {
+export async function grabFrame(video: HTMLVideoElement, file: Blob, targetTime?: number): Promise<{ blob: Blob; time: number }> {
+  const time = targetTime ?? video.currentTime;
+  if (
+    video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+    video.videoWidth > 0 &&
+    (targetTime == null || Math.abs(video.currentTime - targetTime) <= 0.5)
+  ) {
     try {
       const c = document.createElement("canvas");
       c.width = video.videoWidth;
       c.height = video.videoHeight;
       c.getContext("2d")!.drawImage(video, 0, 0);
-      return { blob: await toJpeg(c), time };
+      return { blob: await toJpeg(c), time: video.currentTime };
     } catch { /* fall through */ }
   }
   const input = openInput(file);

@@ -148,7 +148,10 @@ export function parseExegesis(text: string, buckets: readonly string[], duration
   for (const b of buckets) {
     const s = (v.sections as Record<string, unknown>)[b];
     if (typeof s === "string" && s.trim()) sections[b] = s.trim();
-    else if (Array.isArray(s)) sections[b] = s.map(String).join("\n").trim();
+    else if (Array.isArray(s)) {
+      const joined = s.map(String).join("\n").trim();
+      if (joined) sections[b] = joined;
+    }
   }
   const chapters = (Array.isArray(v.chapters) ? v.chapters : [])
     .map((c: { t?: unknown; title?: unknown }) => ({ t: parseClock(c?.t), title: String(c?.title ?? "").trim() }))

@@ -260,13 +260,11 @@ export function renderPage(input: PageInput): string {
       return `<div class="note"><time>[${fmtStamp(p.time)}]</time> ${esc(p.text.trim())}${said}${fig}</div>`;
     }).join("\n");
     const prose = s?.prose.trim() ? `<div class="prose${s.draft ? " draft" : ""}">${paragraphs(s.prose)}</div>` : "";
+    const notesHtml = notes ? `\n<div class="notes"><b>FIELD NOTES</b>\n${notes}\n</div>` : "";
     return `<section id="s${two(i + 1)}">
 <h2><span class="num">[${two(i + 1)}]</span> ${esc(label)}</h2>
 <div class="rule" aria-hidden="true">${"=-".repeat(40)}</div>
-${prose}
-<div class="notes"><b>FIELD NOTES</b>
-${notes}
-</div>
+${prose}${notesHtml}
 </section>`;
   }).join("\n");
 

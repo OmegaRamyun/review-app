@@ -97,6 +97,21 @@ test("page: escaped, numbered, draft-marked, no score in rapid mode", () => {
   assert.match(rapid, /DEMO-DAY QUICK TAKE/);
 });
 
+test("page omits empty FIELD NOTES box when a section has prose but no points", () => {
+  const pts = emptyPoints();
+  newPoint(pts, { bucket: "controls", quote: "", time: 20, text: "Rebindable", screenshot: null, shot_time: null });
+  const review = R.emptyReview();
+  review.sections.camera = { prose: "Solid camera.", draft: false };
+  review.sections.controls = { prose: "Tight.", draft: false };
+  const html = R.renderPage({ title: "Test", mode: "full", review, points: pts.points, shotUrl: () => null, date: "2026-12-01" });
+  const ctlSec = html.match(/<section id="s01">[\s\S]*?<\/section>/)?.[0] ?? "";
+  const camSec = html.match(/<section id="s02">[\s\S]*?<\/section>/)?.[0] ?? "";
+  assert.match(camSec, /Solid camera\./);
+  assert.doesNotMatch(camSec, /FIELD NOTES|class="notes"/);
+  assert.match(ctlSec, /FIELD NOTES/);
+  assert.match(ctlSec, /Rebindable/);
+});
+
 test("ascii banner fits its box", () => {
   const b = R.asciiBanner("The Extraordinarily Long Title Of A Game That Wraps", 30).split("\n");
   assert.ok(b.every((l) => l.length === 30), b.join("\n"));

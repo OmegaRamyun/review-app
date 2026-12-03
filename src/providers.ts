@@ -17,6 +17,7 @@ export interface TProv {
   /** Omit response_format (Mistral). */
   noFmt?: boolean;
   nokey?: boolean;
+  keyOptional?: boolean;
   nomodel?: boolean;
   custom?: boolean;
   keyUrl?: string;
@@ -34,12 +35,12 @@ export const TP: Record<string, TProv> = {
   deepgram: { label: "Deepgram · Nova-3", short: "Deepgram", price: "~$0.26/hr", kind: "deepgram", model: "nova-3", keyUrl: "https://console.deepgram.com/", chunk: 60 * 60, cors: "maybe" },
   assemblyai: { label: "AssemblyAI · Universal", short: "AssemblyAI", price: "~$0.15/hr", kind: "assembly", nomodel: true, keyUrl: "https://www.assemblyai.com/dashboard/api-keys", chunk: 60 * 60, cors: "maybe" },
   elevenlabs: { label: "ElevenLabs · Scribe", short: "ElevenLabs", price: "~$0.22–0.40/hr", kind: "eleven", model: "scribe_v1", keyUrl: "https://elevenlabs.io/app/settings/api-keys", chunk: 60 * 60, cors: "maybe" },
-  custom: { label: "Custom OpenAI-compatible endpoint", short: "Custom endpoint", price: "varies", kind: "openai", model: "", custom: true, chunk: 30 * 60, cors: "maybe" },
+  custom: { label: "Custom OpenAI-compatible endpoint", short: "Custom endpoint", price: "varies", kind: "openai", model: "", custom: true, keyOptional: true, chunk: 30 * 60, cors: "maybe" },
   local: { label: "Whisper command on this computer (Claude desktop app only)", short: "Local command", price: "free", kind: "local", nokey: true, chunk: 0, cors: "ok" },
 };
 
 export type RKind = "account" | "anthropic" | "oai";
-export interface RProv { label: string; kind: RKind; base?: string; model?: string; nokey?: boolean; keyUrl?: string; cors: "ok" | "maybe" }
+export interface RProv { label: string; kind: RKind; base?: string; model?: string; nokey?: boolean; keyOptional?: boolean; keyUrl?: string; cors: "ok" | "maybe" }
 
 export const RP: Record<string, RProv> = {
   account: { label: "Claude — your claude.ai account (inside Claude only)", kind: "account", cors: "ok" },
@@ -49,10 +50,10 @@ export const RP: Record<string, RProv> = {
   openrouter: { label: "OpenRouter", kind: "oai", base: "https://openrouter.ai/api/v1", model: "openrouter/auto", keyUrl: "https://openrouter.ai/keys", cors: "ok" },
   groq: { label: "Groq", kind: "oai", base: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", keyUrl: "https://console.groq.com/keys", cors: "ok" },
   mistral: { label: "Mistral", kind: "oai", base: "https://api.mistral.ai/v1", model: "mistral-medium-latest", keyUrl: "https://console.mistral.ai/api-keys", cors: "maybe" },
-  deepseek: { label: "DeepSeek", kind: "oai", base: "https://api.deepseek.com/v1", model: "deepseek-chat", cors: "maybe" },
+  deepseek: { label: "DeepSeek", kind: "oai", base: "https://api.deepseek.com/v1", model: "deepseek-chat", keyUrl: "https://platform.deepseek.com/api_keys", cors: "maybe" },
   ollama: { label: "Ollama (local, no key)", kind: "oai", base: "http://localhost:11434/v1", model: "llama3.1:8b", nokey: true, cors: "maybe" },
   lmstudio: { label: "LM Studio (local, no key)", kind: "oai", base: "http://localhost:1234/v1", model: "", nokey: true, cors: "maybe" },
-  custom: { label: "Custom OpenAI-compatible", kind: "oai", base: "", model: "", cors: "maybe" },
+  custom: { label: "Custom OpenAI-compatible", kind: "oai", base: "", model: "", keyOptional: true, cors: "maybe" },
 };
 
 /** Whisper models for in-browser transcription (transformers.js). */

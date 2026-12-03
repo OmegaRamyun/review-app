@@ -7,6 +7,7 @@ import { wavToFloat32 } from "./transcript";
 const RATE = 16000;
 let worker: Worker | null = null;
 let nextId = 1;
+let cancelPending: (() => void) | null = null;
 export let lastDevice: "webgpu" | "wasm" | null = null;
 
 type Msg =
@@ -26,8 +27,11 @@ export async function hasWebGPU(): Promise<boolean> {
 
 /** Stop the worker now (Cancel). The next call builds a fresh one; the model stays in the browser cache. */
 export function killWhisper(): void {
+  const cancel = cancelPending;
+  cancelPending = null;
   worker?.terminate();
   worker = null;
+  cancel?.();
 }
 
 /** Transcribe one 16 kHz mono WAV piece that starts at `offset` seconds in the recording. */
@@ -42,7 +46,16 @@ export function transcribeInBrowser(
   const id = nextId++;
   const dur = samples.length / RATE;
   return new Promise<Seg[]>((resolve, reject) => {
-    const finish = () => { w.removeEventListener("message", onMsg); w.removeEventListener("error", onErr); };
+    const finish = () => {
+      if (cancelPending === cancel) cancelPending = null;
+      w.removeEventListener("message", onMsg);
+      w.removeEventListener("error", onErr);
+    };
+    const cancel = () => {
+      finish();
+      reject(new Error("Cancelled"));
+    };
+    cancelPending = cancel;
     const onMsg = (ev: MessageEvent<Msg>) => {
       const m = ev.data;
       if (m.id !== id) return;

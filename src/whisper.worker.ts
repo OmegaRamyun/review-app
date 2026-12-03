@@ -40,6 +40,11 @@ function make(model: string, device: Device, id: number) {
 
 async function load(model: string, id: number): Promise<{ pipe: AutomaticSpeechRecognitionPipeline; device: Device }> {
   if (loaded?.key === model) return { pipe: await loaded.pipe, device: loaded.device };
+  if (loaded) {
+    const prev = loaded;
+    loaded = null;
+    prev.pipe.then((p) => (p as unknown as { dispose?: () => Promise<void> }).dispose?.()).catch(() => {});
+  }
   let device: Device = (await hasWebGPU()) ? "webgpu" : "wasm";
   try {
     loaded = { key: model, device, pipe: make(model, device, id) };
