@@ -68,7 +68,7 @@
         <summary>How to import or set it up manually</summary>
         <ol>
           <li><b>Import the zip:</b> unzip it, then in OBS go to <b>Profile → Import</b> (pick the <code>Aggy Exegesis</code> folder with <code>basic.ini</code>) and <b>Scene Collection → Import</b> (pick <code>Aggy Exegesis.json</code>).</li>
-          <li><b>Not on AMD?</b> Switch <b>Settings → Output → Recording → Video Encoder</b> to NVENC (NVIDIA), QuickSync (Intel), or x264 with CQP/CRF 20, keyframe interval 2 s, B-frames 0.</li>
+          <li><b>Recommended: use your graphics card.</b> The profile records with x264 on your CPU, so it works on every computer. If your game stutters while recording, go to <b>Settings → Output → Recording → Video Encoder</b> and pick your card's encoder: <b>NVENC</b> (NVIDIA), <b>AMD HW H.264</b> (AMD), <b>QuickSync</b> (Intel) or <b>Apple VT</b> (Mac). Set Rate Control to <b>CQP 20</b>, keyframe interval <b>2 s</b>, B-frames <b>0</b>.</li>
           <li><b>Or set it up by hand:</b> Output Mode <b>Advanced</b> → tick Audio Tracks <b>1, 2, 3</b>; Advanced Audio Properties → Mic on <b>1 + 2</b>, Desktop/Game on <b>1 + 3</b>; record <b>MKV</b> and tick <b>Settings → Advanced → Recording → Automatically remux to MP4</b>.</li>
           <li>Drop the resulting <b>.mp4</b> into this window (the .mkv stays as your crash backup).</li>
         </ol>

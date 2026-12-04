@@ -1,0 +1,1 @@
+{"rate_control":"CRF","crf":20,"preset":"veryfast","profile":"high","tune":"","keyint_sec":2,"x264opts":"bframes=0"}

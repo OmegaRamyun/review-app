@@ -2105,7 +2105,7 @@ const TOUR_PAGES: TourPage[] = [
           el("li", {}, el("b", { text: "Track 3 (Game): " }), "game audio only — used for Clean clips."),
           el("li", {}, el("b", { text: "Format: " }), "record MKV (crash-safe) with ", el("b", { text: "Automatically remux to MP4" }), " ticked, then drop the ", el("code", { text: ".mp4" }), " here."),
         ),
-        el("div", { class: "row" }, dl, el("span", { class: "muted small", text: "Includes basic.ini + scene collection (switch encoder if not on AMD)." })),
+        el("div", { class: "row" }, dl, el("span", { class: "muted small", text: "Includes basic.ini + scene collection. Records with x264 (CPU) so it works anywhere; switch to your graphics card's encoder in OBS if the game stutters." })),
       ];
     },
   },
