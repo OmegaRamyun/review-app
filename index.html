@@ -20,6 +20,7 @@
     <button id="libBtn" class="btn" type="button">Library<span class="n" id="nLib"></span></button>
     <button id="installBtn" class="btn primary" type="button" hidden>Install as app</button>
     <button id="permBtn" class="btn primary" type="button" hidden>Allow file &amp; command access</button>
+    <button id="tourBtn" class="btn" type="button">Guide</button>
     <button id="kbBtn" class="btn" type="button" aria-expanded="false" aria-controls="kbPop">Keyboard</button>
     <button id="setBtn" class="btn" type="button">Settings</button>
     <div id="kbPop" class="pop" hidden role="dialog" aria-label="Keyboard shortcuts">
@@ -53,6 +54,26 @@
       <li><b>03</b><span>Pin points, draft the review</span></li>
       <li><b>04</b><span>Export clips &amp; the review page</span></li>
     </ol>
+    <div id="obsCard" class="card obs-card">
+      <div class="row">
+        <div>
+          <b>First time? Set up OBS for 3-track recordings</b>
+          <div class="muted small">Separates your mic from game audio for clean transcripts and commentary-free clips, with auto-remux to MP4.</div>
+        </div>
+        <div class="grow"></div>
+        <a href="./obs-profile.zip" id="obsZipFront" class="btn sm primary" download>Download OBS profile (.zip)</a>
+        <button id="obsTourBtn" class="btn sm" type="button">Quick tour</button>
+      </div>
+      <details class="obs-details">
+        <summary>How to import or set it up manually</summary>
+        <ol>
+          <li><b>Import the zip:</b> unzip it, then in OBS go to <b>Profile → Import</b> (pick the <code>Aggy Exegesis</code> folder with <code>basic.ini</code>) and <b>Scene Collection → Import</b> (pick <code>Aggy Exegesis.json</code>).</li>
+          <li><b>Not on AMD?</b> Switch <b>Settings → Output → Recording → Video Encoder</b> to NVENC (NVIDIA), QuickSync (Intel), or x264 with CQP/CRF 20, keyframe interval 2 s, B-frames 0.</li>
+          <li><b>Or set it up by hand:</b> Output Mode <b>Advanced</b> → tick Audio Tracks <b>1, 2, 3</b>; Advanced Audio Properties → Mic on <b>1 + 2</b>, Desktop/Game on <b>1 + 3</b>; record <b>MKV</b> and tick <b>Settings → Advanced → Recording → Automatically remux to MP4</b>.</li>
+          <li>Drop the resulting <b>.mp4</b> into this window (the .mkv stays as your crash backup).</li>
+        </ol>
+      </details>
+    </div>
     <div id="recent" class="card" hidden>
       <div class="row"><b>Continue where you left off</b><div class="grow"></div><button id="recentAll" class="btn sm" type="button">Open library</button></div>
       <div id="recentList" class="list"></div>
@@ -314,6 +335,23 @@
         <div class="muted small">Projects, points and screenshots are stored in this browser. Clearing site data deletes them, so export important projects from the Library.</div>
         <div class="row"><button id="wipeKeys" class="btn sm danger" type="button">Forget all API keys</button></div>
       </fieldset>
+    </div>
+  </div>
+  <div id="tour" class="modal" hidden>
+    <div class="modalPanel" role="dialog" aria-modal="true" aria-labelledby="tourTitle">
+      <div class="row">
+        <span id="tourStep" class="chip"><i></i><span id="tourStepTxt">Step 1 of 5</span></span>
+        <div class="grow"></div>
+        <button id="tourSkip" class="btn sm" type="button">Skip</button>
+      </div>
+      <h2 id="tourTitle"></h2>
+      <div id="tourBody" class="tour-body"></div>
+      <div class="row tour-foot">
+        <div id="tourDots" class="tour-dots" aria-hidden="true"></div>
+        <div class="grow"></div>
+        <button id="tourPrev" class="btn" type="button">Back</button>
+        <button id="tourNext" class="btn primary" type="button">Next →</button>
+      </div>
     </div>
   </div>
   <div id="toasts" aria-live="polite"></div>

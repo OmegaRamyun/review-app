@@ -1293,13 +1293,16 @@ $("roleList").addEventListener("change", (e) => {
 });
 $("obsBtn").addEventListener("click", () => { const h = !$("obsPop").hidden; $("obsPop").hidden = h; $("obsBtn").setAttribute("aria-expanded", String(!h)); });
 // Inside Claude, files beside the page can't be .zip, so link to the profile in the repo instead.
-if (ARTIFACT) {
-  const a = $<HTMLAnchorElement>("obsZip");
+const OBS_GITHUB = "https://github.com/OmegaRamyun/review-app/tree/main/obs-profile";
+function patchObsLink(a: HTMLAnchorElement, artifactText: string) {
+  if (!ARTIFACT) return;
   a.removeAttribute("download");
-  a.href = "https://github.com/OmegaRamyun/review-app/tree/main/obs-profile";
+  a.href = OBS_GITHUB;
   a.target = "_blank"; a.rel = "noopener";
-  a.textContent = "Get the ready-made OBS profile on GitHub";
+  a.textContent = artifactText;
 }
+patchObsLink($<HTMLAnchorElement>("obsZip"), "Get the ready-made OBS profile on GitHub");
+patchObsLink($<HTMLAnchorElement>("obsZipFront"), "OBS profile on GitHub");
 $("listen").addEventListener("change", () => {
   const at = video.audioTracks; if (!at) return;
   const val = $sel("listen").value;
@@ -2075,6 +2078,105 @@ for (const id of ["settings", "library", "preview"] as const) $(id).addEventList
   }
 });
 
+/* ============================ onboarding tour ============================ */
+interface TourPage { title: string; render: () => HTMLElement[] }
+const TOUR_PAGES: TourPage[] = [
+  {
+    title: "Welcome to Aggy Exegesis",
+    render: () => [
+      el("p", { text: "Turn a gameplay recording — with you rambling over it — into a searchable transcript, ready-to-post clips, and a structured review draft." }),
+      el("ul", {},
+        el("li", {}, el("b", { text: "Private & local-first: " }), "your video never leaves your computer. Sessions, points, and screenshots stay in your browser."),
+        el("li", {}, el("b", { text: "Built for demo days: " }), "drop one recording or a whole batch to queue them up and work through them in order."),
+        el("li", {}, el("b", { text: "No AI slop: " }), "the AI only reorganizes what you actually said, never invents details, never sets a score, and locks exports until you check each section."),
+      ),
+    ],
+  },
+  {
+    title: "1. Record in OBS with 3 audio tracks",
+    render: () => {
+      const dl = el("a", { href: "./obs-profile.zip", class: "btn sm primary", download: true, text: "Download OBS profile (.zip)" }) as HTMLAnchorElement;
+      patchObsLink(dl, "Get OBS profile on GitHub");
+      return [
+        el("p", { text: "Aggy Exegesis doesn't record — OBS does. Splitting your mic and game onto separate tracks gives you clean transcripts and commentary-free clips." }),
+        el("ul", {},
+          el("li", {}, el("b", { text: "Track 1 (Mixed): " }), "game + mic together."),
+          el("li", {}, el("b", { text: "Track 2 (Mic): " }), "your commentary only — what gets transcribed."),
+          el("li", {}, el("b", { text: "Track 3 (Game): " }), "game audio only — used for Clean clips."),
+          el("li", {}, el("b", { text: "Format: " }), "record MKV (crash-safe) with ", el("b", { text: "Automatically remux to MP4" }), " ticked, then drop the ", el("code", { text: ".mp4" }), " here."),
+        ),
+        el("div", { class: "row" }, dl, el("span", { class: "muted small", text: "Includes basic.ini + scene collection (switch encoder if not on AMD)." })),
+      ];
+    },
+  },
+  {
+    title: "2. Drop your video & transcribe",
+    render: () => [
+      el("p", { text: "Drop your recording onto the window (or drop several at once to build a demo-day queue in the Library)." }),
+      el("ul", {},
+        el("li", {}, el("b", { text: ARTIFACT ? "Cloud or local CLI: " : "Free in-browser Whisper: " }), ARTIFACT
+          ? "inside the Claude desktop app, pick Groq, OpenAI, or a local Whisper command in Settings."
+          : "runs right on your PC with no API key (fast with WebGPU; slow on CPU)."),
+        el("li", {}, el("b", { text: "Fast & cheap cloud option: " }), "Groq Whisper costs pennies per hour of audio — plug a key into Settings."),
+        el("li", {}, el("b", { text: "Already have subtitles? " }), "Import an ", el("code", { text: ".srt" }), ", ", el("code", { text: ".vtt" }), ", or ", el("code", { text: ".txt" }), " directly."),
+      ),
+    ],
+  },
+  {
+    title: "3. Scrub, pin points & cut clips",
+    render: () => [
+      el("p", { text: "Watch your playthrough alongside the clickable transcript to mark moments as you go." }),
+      el("ul", {},
+        el("li", {}, el("b", { text: "Pin review points: " }), "press ", el("kbd", { text: "P" }), " or click ", el("b", { text: "Pin" }), " on any transcript line to sort it into a bucket (3Cs, Good/Bad/Ugly, etc.) and grab a screenshot."),
+        el("li", {}, el("b", { text: "Instant clips: " }), "press ", el("kbd", { text: "1" }), "–", el("kbd", { text: "4" }), " to save the last N seconds, or set ", el("kbd", { text: "[" }), " / ", el("kbd", { text: "]" }), " and press ", el("kbd", { text: "C" }), "."),
+        el("li", {}, el("b", { text: "Export presets: " }), "Original (lossless), Discord (≤19 MB), 4chan (≤4 MB silent WebM), or Socials (16:9 + 9:16 + 1:1)."),
+      ),
+    ],
+  },
+  {
+    title: "4. Draft the review & export",
+    render: () => [
+      el("p", { text: "Open the Review tab, pick Full review or Demo-day quick take, and press Begin the exegesis." }),
+      el("ul", {},
+        el("li", {}, el("b", { text: "You stay in control: " }), "edit every AI-drafted section and press ", el("b", { text: "I've reviewed this ✓" }), " before exporting. Only you set the score."),
+        el("li", {}, el("b", { text: "Export anywhere: " }), "download ", el("code", { text: "review.md" }), ", standalone ", el("code", { text: "review.html" }), ", a full ", el("code", { text: "review-site.zip" }), " with screenshots, or copy a paste-ready itch.io comment."),
+      ),
+      el("div", { class: "row" },
+        el("button", { class: "btn sm", type: "button", text: "Configure AI / API keys in Settings", onclick: () => { closeTour(); openSettings(); } }),
+        el("span", { class: "muted small", text: "You can reopen this guide anytime from the Guide button." }),
+      ),
+    ],
+  },
+];
+let tourPage = 0;
+function renderTour() {
+  const page = TOUR_PAGES[tourPage];
+  $("tourStepTxt").textContent = `Step ${tourPage + 1} of ${TOUR_PAGES.length}`;
+  $("tourTitle").textContent = page.title;
+  const body = $("tourBody"); body.textContent = "";
+  body.append(...page.render());
+  const dots = $("tourDots"); dots.textContent = "";
+  for (let i = 0; i < TOUR_PAGES.length; i++) dots.append(el("i", { class: i === tourPage ? "on" : "" }));
+  $btn("tourPrev").hidden = tourPage === 0;
+  $btn("tourNext").textContent = tourPage === TOUR_PAGES.length - 1 ? "Get started" : "Next →";
+}
+function openTour(startPage = 0) {
+  tourPage = clamp(startPage, 0, TOUR_PAGES.length - 1);
+  renderTour();
+  $("tour").hidden = false;
+  $btn("tourNext").focus();
+}
+function closeTour() {
+  $("tour").hidden = true;
+  lsSet("rd:onboarded", "1");
+}
+$("tourBtn").addEventListener("click", () => openTour(0));
+$("obsTourBtn").addEventListener("click", () => openTour(0));
+$("tourSkip").addEventListener("click", closeTour);
+$("tourPrev").addEventListener("click", () => { if (tourPage > 0) { tourPage--; renderTour(); } });
+$("tourNext").addEventListener("click", () => { if (tourPage < TOUR_PAGES.length - 1) { tourPage++; renderTour(); } else closeTour(); });
+$("tour").addEventListener("pointerdown", (e) => { if (e.target === $("tour")) closeTour(); });
+
 /* ============================ wiring ============================ */
 $("pickBtn").addEventListener("click", (e) => { e.stopPropagation(); S.pendingOpen = null; $("fileIn").click(); });
 $("drop").addEventListener("click", () => { S.pendingOpen = null; $("fileIn").click(); });
@@ -2084,6 +2186,7 @@ async function takeFiles(files: FileList | File[]) {
   if (S.busy) { toast("Finish or cancel the current task before opening another video.", "error"); return; }
   const vids = [...files].filter((f) => /^video\//.test(f.type) || /\.(mkv|mp4|mov|flv|webm|m4v|ts)$/i.test(f.name));
   if (!vids.length) { if (files.length) toast("That isn't a video file. Drop an OBS recording (MKV or MP4).", "error"); return; }
+  if (!$("tour").hidden) closeTour();
   $("library").hidden = true;
   const pending = S.pendingOpen; S.pendingOpen = null;
   if (pending) return loadFile(vids[0], pending);
@@ -2120,11 +2223,17 @@ document.addEventListener("pointerdown", (e) => {
 document.querySelectorAll<HTMLElement>(".tabs button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab as TabId)));
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    if (!$("tour").hidden) closeTour();
     if (!$("settings").hidden) closeSettings();
     if (!$("library").hidden) $("library").hidden = true;
     if (!$("preview").hidden) closePreview();
     if (!$("markerBar").hidden) closeMarker(false);
     if (!$("kbPop").hidden) { $("kbPop").hidden = true; $("kbBtn").setAttribute("aria-expanded", "false"); }
+    return;
+  }
+  if (!$("tour").hidden) {
+    if (e.key === "ArrowLeft" && tourPage > 0) { tourPage--; renderTour(); e.preventDefault(); }
+    else if (e.key === "ArrowRight") { if (tourPage < TOUR_PAGES.length - 1) { tourPage++; renderTour(); } else closeTour(); e.preventDefault(); }
     return;
   }
   const t = e.target as HTMLElement | null;
@@ -2155,5 +2264,6 @@ const bootReady = (async () => {
   await loadQueue();
   await allSessions();
   renderRecent(); renderLibBadge();
+  if (!lsGet("rd:onboarded") && !sessionsCache.length && !S.sid) openTour(0);
 })();
 initPlatform(bootReady).catch((e) => { renderMode(); toast("Startup problem: " + errText(e), "error"); });
