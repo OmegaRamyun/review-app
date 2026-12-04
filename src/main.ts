@@ -1309,6 +1309,7 @@ $("listen").addEventListener("change", () => {
   for (let i = 0; i < at.length; i++) at[i].enabled = !!S.tracks[i] && S.roles[S.tracks[i].n] === val;
 });
 function renderPipeline(light?: boolean) {
+  if (S.busy) document.body.dataset.busy = S.busy; else delete document.body.dataset.busy;
   document.querySelectorAll<HTMLElement>("#steps li").forEach((li) => {
     const k = li.dataset.s as keyof AppState["pipe"] | undefined;
     if (k) li.className = S.pipe[k] === "idle" ? "" : S.pipe[k];
