@@ -598,6 +598,12 @@ $("installBtn").addEventListener("click", () => {
 });
 
 /* ============================ toasts / ui utils ============================ */
+/** Loading placeholder rows (Material habit): grey shapes where content is coming. */
+function skeleton(rows = 4) {
+  const w = el("div", { class: "skeleton", role: "status", "aria-busy": "true" }, el("span", { class: "sr", text: "Loading…" }));
+  for (let i = 0; i < rows; i++) w.append(el("div", { class: "sk-row", "aria-hidden": "true" }));
+  return w;
+}
 function toast(msg: string, kind?: "ok" | "error", action?: { label: string; fn: () => void } | null) {
   const t = el("div", { class: "toast" + (kind === "error" ? " error" : ""), role: kind === "error" ? "alert" : "status" }, el("span", { text: msg }));
   if (action) t.append(el("button", { type: "button", text: action.label, onclick: () => { action.fn(); t.remove(); } }));
@@ -605,11 +611,24 @@ function toast(msg: string, kind?: "ok" | "error", action?: { label: string; fn:
   $("toasts").append(t);
   setTimeout(() => t.remove(), kind === "error" ? 12000 : 5000);
 }
-/** Two-step confirm built into the button itself (the artifact viewer has no confirm()). */
-function confirmClick(btn: HTMLButtonElement, label: string, fn: () => void) {
-  if (btn.dataset.arm) { delete btn.dataset.arm; btn.textContent = btn.dataset.orig || ""; fn(); return; }
-  btn.dataset.orig = btn.textContent || ""; btn.dataset.arm = "1"; btn.textContent = label;
-  setTimeout(() => { if (btn.dataset.arm) { delete btn.dataset.arm; btn.textContent = btn.dataset.orig || ""; } }, 4000);
+/**
+ * Material-style undo (replaces "tap twice to confirm"). The change is
+ * already applied; the toast offers Undo for 6 s. `commit` runs when the
+ * window closes, when another undo toast replaces this one, or when the page
+ * is left, so permanent work (deleting files) never runs before then.
+ */
+let pendingCommit: (() => void | Promise<void>) | null = null;
+function flushUndo() { const f = pendingCommit; pendingCommit = null; if (f) void Promise.resolve().then(f).catch(() => {}); }
+addEventListener("pagehide", flushUndo);
+function undoToast(msg: string, undo: () => void, commit?: () => void | Promise<void>) {
+  flushUndo();
+  pendingCommit = commit ?? null;
+  const t = el("div", { class: "toast undo", role: "status" }, el("span", { text: msg }));
+  const close = () => { t.remove(); };
+  t.append(el("button", { type: "button", class: "undo-btn", text: "Undo", onclick: () => { pendingCommit = null; close(); undo(); } }));
+  t.append(el("button", { type: "button", text: "×", "aria-label": "Dismiss", onclick: () => { close(); flushUndo(); } }));
+  $("toasts").append(t);
+  setTimeout(() => { if (t.isConnected) { close(); flushUndo(); } }, 6000);
 }
 async function copyText(text: string) {
   try { await navigator.clipboard.writeText(text); toast("Copied."); return; } catch {}
@@ -1391,6 +1410,7 @@ $("ptFilter").addEventListener("change", (e) => { S.ptFilter = (e.target as HTML
 let segEls: HTMLDivElement[] = [], curSeg = -1, lastScroll = 0;
 function renderTranscript() {
   const list = $("segList"); list.textContent = ""; segEls = []; curSeg = -1;
+  if (!S.segments.length && S.busy === "transcribe") { list.append(skeleton(6)); return; }
   if (!S.segments.length) { list.append(el("div", { class: "emptynote", text: "No transcript yet. Press Transcribe, or import an .srt / .vtt / .txt file." })); return; }
   const q = $in("trSearch").value.trim().toLowerCase(), frag = document.createDocumentFragment();
   const pinned = new Set(S.points.points.map((p) => p.time));
@@ -1525,11 +1545,13 @@ $("ptList").addEventListener("click", async (e) => {
   const id = item.dataset.id || "", p = S.points.points.find((x) => x.id === id); if (!p) return;
   const a = b.dataset.a;
   if (a === "seek") seek(p.time);
-  else if (a === "del") confirmClick(b, "Really delete?", async () => {
-    deletePoint(S.points, id);
-    if (p.screenshot) { revokeShot(S.sid, p.screenshot); await idb.del("shots", `${S.sid}/${p.screenshot}`); }
+  else if (a === "del") {
+    const removed = deletePoint(S.points, id), sid = S.sid;
     changed("points");
-  });
+    if (removed) undoToast("Point deleted.", () => { S.points.points.push(removed); changed("points"); }, async () => {
+      if (removed.screenshot) { revokeShot(sid, removed.screenshot); await idb.del("shots", `${sid}/${removed.screenshot}`); }
+    });
+  }
   else if (a === "shot") {
     if (!needFile("grab screenshots")) return;
     try {
@@ -1596,6 +1618,7 @@ function renderReview() {
   const buckets = reviewBuckets();
   if (active && buckets.includes(active)) { renderReviewButtons(); renderDraftBanner(buckets); return; } // don't rebuild under the cursor
   list.textContent = "";
+  if (!buckets.length && S.busy === "draft") { list.append(skeleton(4)); return; }
   if (!buckets.length) {
     const plan = exegesisBuckets(S.mode, S.points.points).map((b) => bucketLabel(b).replace(/ \(rapid\)$/, "")).join(", ");
     list.append(el("div", { class: "emptynote", text: `Press "Begin the exegesis" and the AI drafts these sections from your commentary: ${plan}. You check and edit every one before anything is exported.` }));
@@ -1636,10 +1659,12 @@ $("secList").addEventListener("click", (e) => {
   if (S.rv.sections[b]) S.rv.sections[b].draft = false;
   changed("review");
 });
-$("signAll").addEventListener("click", (e) => confirmClick(e.currentTarget as HTMLButtonElement, "Sure? You read them all?", () => {
-  for (const b of reviewBuckets()) if (S.rv.sections[b]) S.rv.sections[b].draft = false;
+$("signAll").addEventListener("click", () => {
+  const was = reviewBuckets().filter((b) => S.rv.sections[b]?.draft);
+  for (const b of was) S.rv.sections[b].draft = false;
   changed("review");
-}));
+  undoToast(`Marked ${was.length} section${was.length === 1 ? "" : "s"} as reviewed.`, () => { for (const b of was) if (S.rv.sections[b]) S.rv.sections[b].draft = true; changed("review"); });
+});
 $("modeSeg").addEventListener("click", (e) => { const b = (e.target as Element).closest<HTMLElement>("button[data-mode]"); if (!b) return; S.mode = b.dataset.mode as Mode; renderPinTo(); changed("review", "points"); });
 for (const [id, fn] of [
   ["gameTitle", (v: string) => (S.title = v)],
@@ -1776,7 +1801,11 @@ $("clipList").addEventListener("click", (e) => {
   const c = S.clips.find((x) => x.id === item.dataset.id); if (!c) return;
   if (b.dataset.a === "prev") { if (!needFile("preview clips")) return; seek(c.start); video.play().catch(() => {}); S.previewEnd = c.end; }
   else if (b.dataset.a === "save") exportClip(c);
-  else if (b.dataset.a === "rm") confirmClick(b, "Remove?", () => { S.clips = S.clips.filter((x) => x !== c); changed("clips"); });
+  else if (b.dataset.a === "rm") {
+    const i = S.clips.indexOf(c);
+    S.clips = S.clips.filter((x) => x !== c); changed("clips");
+    undoToast("Clip removed.", () => { S.clips.splice(Math.min(i, S.clips.length), 0, c); changed("clips"); });
+  }
 });
 $("clipList").addEventListener("change", (e) => {
   if (!(e.target instanceof HTMLSelectElement)) return;
@@ -1823,7 +1852,11 @@ function renderMarkers() {
 }
 $("mkList").addEventListener("click", (e) => {
   const s = (e.target as Element).closest<HTMLElement>("[data-seek]"); if (s) return seek(+(s.dataset.seek || 0));
-  const d = (e.target as Element).closest<HTMLButtonElement>("[data-del]"); if (d) confirmClick(d, "Delete?", () => { S.markers = S.markers.filter((m) => m.id !== d.dataset.del); changed("markers"); });
+  const d = (e.target as Element).closest<HTMLButtonElement>("[data-del]");
+  if (d) {
+    const i = S.markers.findIndex((m) => m.id === d.dataset.del), m = S.markers[i];
+    if (m) { S.markers = S.markers.filter((x) => x !== m); changed("markers"); undoToast("Marker deleted.", () => { S.markers.splice(Math.min(i, S.markers.length), 0, m); changed("markers"); }); }
+  }
 });
 $("mkList").addEventListener("input", (e) => {
   if (!(e.target instanceof HTMLInputElement)) return;
@@ -1873,9 +1906,12 @@ function libRow(r: LibraryRow, inQueue: boolean) {
       : el("button", { class: "btn sm", type: "button", "data-a": queue.includes(s.id) ? "unq" : "q", text: queue.includes(s.id) ? "Unqueue" : "Queue" }),
     inQueue ? null : el("button", { class: "btn sm danger", type: "button", "data-a": "del", text: "Delete" }));
 }
+const pendingDel = new Set<string>();
 async function renderLibrary() {
+  const ll = $("libList");
+  if (!ll.childElementCount) { ll.textContent = ""; ll.append(skeleton(3)); }
   await allSessions();
-  const rows = libraryRows(), byId = new Map(rows.map((r) => [r.session.id, r]));
+  const rows = libraryRows().filter((r) => !pendingDel.has(r.session.id)), byId = new Map(rows.map((r) => [r.session.id, r]));
   queue = queue.filter((id) => byId.has(id));
   const ql = $("queueList"); ql.textContent = "";
   if (!queue.length) ql.append(el("div", { class: "muted small", text: "Empty. Queue sessions below, or use \"Add recordings…\" to queue a batch. \"Work next →\" then jumps to the next unfinished one." }));
@@ -1903,13 +1939,17 @@ async function libAction(e: Event) {
   else if (a === "up" || a === "down") {
     const i = queue.indexOf(id), j = a === "up" ? i - 1 : i + 1;
     if (i >= 0 && j >= 0 && j < queue.length) { [queue[i], queue[j]] = [queue[j], queue[i]]; await saveQueue(); renderLibrary(); }
-  } else if (a === "del") confirmClick(b, "Delete forever?", async () => {
-    revokeSessionShots(id);
-    await idb.del("sessions", id); await idb.delPrefix("shots", id + "/");
-    queue = queue.filter((x) => x !== id); await saveQueue(); fileCache.delete(id);
-    if (id === S.sid) { Object.assign(S, fresh()); S.loaded = false; $("main").hidden = true; $("empty").hidden = false; video.removeAttribute("src"); setNotice(""); }
-    toast("Session deleted."); renderLibrary();
-  });
+  } else if (a === "del") {
+    pendingDel.add(id); void renderLibrary();
+    undoToast("Session deleted.", () => { pendingDel.delete(id); void renderLibrary(); }, async () => {
+      pendingDel.delete(id);
+      revokeSessionShots(id);
+      await idb.del("sessions", id); await idb.delPrefix("shots", id + "/");
+      queue = queue.filter((x) => x !== id); await saveQueue(); fileCache.delete(id);
+      if (id === S.sid) { Object.assign(S, fresh()); S.loaded = false; $("main").hidden = true; $("empty").hidden = false; video.removeAttribute("src"); setNotice(""); }
+      void renderLibrary();
+    });
+  }
 }
 $("libList").addEventListener("click", libAction);
 $("queueList").addEventListener("click", libAction);
@@ -2066,9 +2106,11 @@ $("dirPick").addEventListener("click", async () => {
   renderSettingsFields(); renderClipbar();
 });
 $("dirClear").addEventListener("click", async () => { dirHandle = null; await idb.del("kv", "dir"); renderSettingsFields(); renderClipbar(); });
-$("wipeKeys").addEventListener("click", (e) => confirmClick(e.currentTarget as HTMLButtonElement, "Forget every key?", () => {
-  Object.assign(S.settings, { tKeys: {}, rKeys: {} }); saveSettings(); renderSettingsFields(); toast("All API keys forgotten.");
-}));
+$("wipeKeys").addEventListener("click", () => {
+  const was = { tKeys: { ...S.settings.tKeys }, rKeys: { ...S.settings.rKeys } };
+  Object.assign(S.settings, { tKeys: {}, rKeys: {} }); saveSettings(); renderSettingsFields();
+  undoToast("All API keys forgotten.", () => { Object.assign(S.settings, was); saveSettings(); renderSettingsFields(); });
+});
 $("setBtn").addEventListener("click", openSettings);
 $("setClose").addEventListener("click", closeSettings);
 for (const id of ["settings", "library", "preview"] as const) $(id).addEventListener("pointerdown", (e) => {

@@ -21,13 +21,18 @@
   --energy:linear-gradient(90deg,var(--energy-1),var(--energy-2) 45%,var(--energy-3));
   --energy-loop:linear-gradient(90deg,var(--energy-1),var(--energy-2),var(--energy-3),var(--energy-2),var(--energy-1));
   --energy-recede:600ms;
+  /* Usability (Material habits): high-contrast focus ring, state layers,
+     touch-target floor, loading placeholders. */
+  --focus-ring:#ffd0e6;--focus-halo:rgba(255,111,174,.25);
+  --state-hover:.08;--state-press:.14;--touch-min:48px;
+  --sk:rgba(255,255,255,.05);--sk-shine:rgba(255,255,255,.1);
 }
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 var(--ui);overflow-x:hidden}
 button,input,select,textarea{font:inherit;color:inherit}
 [hidden]{display:none!important}
-:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+:focus-visible{outline:3px solid var(--focus-ring);outline-offset:2px;box-shadow:0 0 0 6px var(--focus-halo)}:focus:not(:focus-visible){outline:none}
 h1,h2,h3,h4{margin:0}
 h1{font-weight:800;letter-spacing:-0.025em;color:var(--text-bright)}
 h2,h3{color:var(--text-bright)}
@@ -218,4 +223,23 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 body[data-busy=transcribe] #goBtn,body[data-busy=draft] #draftBtn,body[data-busy=remux] #remuxBtn{opacity:1;color:var(--text-bright);border-color:transparent;background:linear-gradient(var(--btn2),var(--btn2)) padding-box,var(--energy-loop) border-box;background-size:auto,200% 100%;animation:energy-flow 2.4s linear infinite;box-shadow:0 0 16px var(--energy-glow)}
 .sec-item{transition:box-shadow var(--energy-recede) var(--ease-out)}
 body[data-busy=draft] .sec-item.draft{box-shadow:0 0 0 1px var(--energy-2),0 0 18px var(--energy-glow)}
+/* Material state layers: one faint tint of the control's own text colour on
+   hover (8%) and press (14%), on every pressable thing. */
+.btn,.tabs button,.seg3 button,.seg .tc,.toast button{position:relative}
+.btn::before,.tabs button::before,.seg3 button::before,.toast button::before{content:"";position:absolute;inset:0;border-radius:inherit;background:currentColor;opacity:0;pointer-events:none;transition:opacity .14s var(--ease-out)}
+.btn:hover:not(:disabled)::before,.tabs button:hover::before,.seg3 button:hover::before,.toast button:hover::before{opacity:var(--state-hover)}
+.btn:active:not(:disabled)::before,.tabs button:active::before,.seg3 button:active::before,.toast button:active::before{opacity:var(--state-press)}
+/* 48px touch targets on touch screens only. */
+@media (pointer:coarse){
+  .btn,.btn.sm,.tabs button,.seg3 button,select,input[type=text],input[type=number],input[type=password],input[type=url],.toast button{min-height:var(--touch-min)}
+  .seg .acts .btn{min-width:var(--touch-min)}
+}
+/* Undo toast. */
+.toast.undo .undo-btn{border-color:transparent;color:var(--energy-2);font-weight:750}
+/* Loading placeholders: neutral grey, not energy. */
+@keyframes sk-shine{from{background-position:100% 0}to{background-position:-100% 0}}
+.skeleton{display:flex;flex-direction:column;gap:8px;padding:6px 2px}
+.sk-row{height:34px;border-radius:8px;background:linear-gradient(90deg,var(--sk) 30%,var(--sk-shine) 50%,var(--sk) 70%);background-size:200% 100%;animation:sk-shine 1.4s ease-in-out infinite}
+.sk-row:nth-child(3n){width:72%}.sk-row:nth-child(3n+1){width:88%}
+.sr{position:absolute!important;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 
