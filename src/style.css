@@ -188,19 +188,21 @@ input.doc-lede{min-height:0;padding:4px 8px;margin-left:-8px;width:calc(100% + 1
 .moment{display:grid;grid-template-columns:var(--margin) minmax(0,1fr);border-radius:var(--shape-sm)}
 .moment>.tc{align-self:start;padding-top:8px}
 .mbody{display:grid;gap:2px;min-width:0}
-.moment .said{padding:0 11px 6px;font:italic 400 var(--text-sm)/1.55 var(--font-read);color:var(--on-surface-variant);overflow-wrap:anywhere}
+.sec-body textarea.said{min-height:0;padding:0 11px 6px;font:italic 400 var(--text-sm)/1.55 var(--font-read);color:var(--on-surface-variant)}
+.sec-body textarea.said.none{display:none}.moment:focus-within textarea.said.none{display:block}
+.gamesaid{padding:0 11px}
+#picsRow{padding:10px 0}
 .moment .shot{max-width:min(280px,100%);margin:4px 11px 8px;border-radius:var(--shape-sm);display:block}
 .moment .acts{display:none;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 11px 12px}
 .moment:focus-within .acts{display:flex}
 .moment .acts select{width:auto;max-width:200px;min-height:32px;padding-block:4px}
 .moment video.shot{width:min(420px,calc(100% - 22px));max-width:none;height:auto;max-height:50vh;background:#000}
-.sclip p{margin:0;padding:7px 11px 2px}
-.sclip .cliptitle{min-height:0;padding:6px 10px;border-color:transparent}.sclip .cliptitle:hover{border-color:var(--outline-variant)}.sclip .cliptitle:focus{border-color:var(--primary)}
+.sclip p{margin:0;padding:4px 11px}.sclip .acts{padding-bottom:0}
 .sclip input.time{width:5.5rem;min-height:32px;padding-block:4px;text-align:center}
-.sclip.offer .acts{display:flex}
+.sclip.offer .row{margin:4px 11px 8px;gap:8px}
 .addhere{margin-top:10px;margin-left:var(--margin);color:var(--primary);border-color:transparent;padding-inline:11px}
 .adder{display:grid;gap:12px;margin-top:14px;padding:16px;border-radius:var(--shape-md);background:var(--surface-high)}
-.adder .row{gap:10px}.adder>.btn{justify-self:start}
+.adder .row{gap:10px}.near{padding:8px 12px;border-radius:var(--shape-sm);background:var(--unchecked)}.adder>.btn{justify-self:start}
 .adder input.time{width:5.5rem;text-align:center}.adder select{width:auto;max-width:100%}
 .adder .said{font:italic 400 var(--text-sm)/1.55 var(--font-read);color:var(--on-surface-variant)}
 .tick{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding-right:8px;cursor:pointer}

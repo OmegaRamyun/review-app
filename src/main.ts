@@ -21,6 +21,8 @@ import literata from "./fonts/literata.woff2?url";
 import { cutClip, encodeClip, extractAudio, grabFrame, pageCopy, probe, remuxToMp4, sampleColors, type Cancel, type PageCopy, type TrackMeta } from "./media";
 import { zip, type ZipEntry } from "./zip";
 import { idb, persistStorage } from "./store";
+import { recordings } from "./files";
+import { clipAround, linkClips, momentPrompt, parseMoment, quoteAt } from "./moments";
 
 const ARTIFACT = import.meta.env.MODE === "artifact";
 // Build-time guard so the artifact build drops in-browser Whisper (and its worker) entirely.
@@ -320,7 +322,8 @@ const hasFs = () => !!P.desktop?.fs && P.perm === "granted";
 /** Its own window, but the person hasn't allowed file access (Claude turns it off after every update). */
 const needsAllow = () => !!P.desktop?.fs && P.perm !== "granted";
 const NO_ACCESS = /full-access|^(EPERM|ENOTSUP)\b/;
-const fileCache = new Map<string, File>(); // session id → File (this page's lifetime only)
+const fileCache = new Map<string, File>(); // session id → File opened since this page loaded
+const keptIds = new Set<string>(); // reviews whose recording this browser keeps a copy of
 let sessionsCache: SessionRecord[] = []; // last loaded session records (library)
 let queue: string[] = [];
 let dirHandle: DirHandle | null = null; // web: File System Access folder
@@ -416,7 +419,7 @@ function summaryOf(r: SessionRecord) {
     review: JSON.stringify(r.review || emptyReview()),
     transcribed: !!(r.segments && r.segments.length),
     partial_transcript: !!(r.tr && Object.keys(r.tr.done || {}).length && !(r.segments || []).length),
-    recording_exists: fileCache.has(r.id),
+    recording_exists: fileCache.has(r.id) || keptIds.has(r.id),
   };
 }
 function libraryRows(): LibraryRow[] { return toRows(sessionsCache.map(summaryOf)); }
@@ -856,6 +859,8 @@ async function addRecordings(files: File[]) {
   await saveQueue();
   toast(`${files.length} recordings added. They are in the Library.`, "ok");
   await openSession(ids[0], files[0]);
+  // The one that is open is kept last, so it is the newest.
+  void (async () => { for (let i = Math.min(files.length, 3) - 1; i >= 0; i--) await keepRecording(ids[i], files[i]); })();
   renderLibrary();
 }
 /** Start from a transcript alone. The recording can be added later. */
@@ -879,6 +884,7 @@ async function loadFile(file: File, sid?: string) {
   }
   fileCache.set(id, file);
   await openSession(id, file);
+  if (S.sid === id && S.file === file) void keepRecording(id, file);
   if (firstFile && S.sid === id && S.file === file) {
     S.name = file.name; S.size = file.size;
     await persistNow(); await allSessions(); renderAll();
@@ -890,6 +896,11 @@ async function loadFile(file: File, sid?: string) {
     toast("Video added. If the times look off, it starts at a different moment than the audio.", "ok");
   }
 }
+/** Keep a copy in the background, so the review opens with its video next time. */
+async function keepRecording(id: string, file: File) {
+  if (await recordings.keep(id, file)) keptIds.add(id);
+  else toast("There is no room to keep this recording in the app. You'll need to pick it again next time.");
+}
 /** Switch to a session. With no file, its transcript/points/review still open; video features ask for the recording. */
 async function openSession(id: string, file?: File | null) {
   if (S.busy) { toast("Wait for this to finish, or cancel it first.", "error"); return; }
@@ -898,7 +909,9 @@ async function openSession(id: string, file?: File | null) {
   const rec = await idb.get<SessionRecord>("sessions", id);
   if (seq !== openSeq) return;
   if (!rec) { toast("That review is gone.", "error"); return; }
-  file = file || fileCache.get(id) || null;
+  file = file || fileCache.get(id) || (await recordings.get(id));
+  if (seq !== openSeq) return;
+  if (file) fileCache.set(id, file);
   if (S.objUrl) { URL.revokeObjectURL(S.objUrl); S.objUrl = null; }
   video.pause();
   Object.assign(S, fresh(), {
@@ -937,12 +950,13 @@ async function openSession(id: string, file?: File | null) {
     setNotice("Pick the recording to play it and cut clips. Everything else works without it.", `Pick ${S.name || "the recording"}`, () => { S.pendingOpen = S.sid; $("fileIn").click(); });
   }
   if (seq !== openSeq) return;
+  link();
   S.loaded = true;
   await persistNow();
   await allSessions();
   if (seq !== openSeq) return;
   renderAll();
-  void pruneClips(id, S.clips);
+  void pruneMedia(id, S.clips, S.points.points);
 }
 video.addEventListener("loadedmetadata", () => {
   video.playbackRate = +$sel("speed").value || 1;
@@ -1054,7 +1068,7 @@ async function doExport(c: ClipItem, sid: string | null) {
     c.status = "saved"; c.file = saved.join(", ");
     toast("Clip saved: " + saved.join(", "), "ok", hasFs() ? { label: "Show in folder", fn: () => P.desktop!.shell.showItemInFolder(`${projDir(dirName)}/clips`) } : null);
   } catch (e) { c.status = "error"; c.error = errText(e); toast("Clip failed: " + c.error, "error"); }
-  if (S.sid === snap.sid) changed("clips");
+  if (S.sid === snap.sid) { link(); changed("clips", "points"); }
   // Keep a copy for the review page. If this fails, the page export makes it again from the recording.
   if (c.status === "saved" && forPage) {
     try { await keepForPage(snap.sid, c, forPage); if (S.sid === snap.sid) changed("clips"); } catch { /* made again at export */ }
@@ -1065,7 +1079,7 @@ const inPage = (c: Pick<ClipItem, "page" | "status">) => c.page ?? c.status === 
 function addToPage(c: ClipItem) {
   if (!needVideo("add clips")) return;
   const sid = S.sid, was = c.status === "saved" ? "saved" : c.ai ? "suggested" : "ready";
-  c.status = "saving"; c.error = ""; c.progress = 0; c.page = true; changed("clips");
+  c.status = "saving"; c.error = ""; c.progress = 0; c.page = true; link(); changed("clips", "points");
   clipQueue = clipQueue.then(async () => {
     if (!sid || S.sid !== sid || !S.file || !S.clips.includes(c)) { c.status = was; return; }
     const tick = setInterval(() => { if (S.sid === sid) renderClipProgress(c); }, 300);
@@ -1087,11 +1101,17 @@ async function keepForPage(sid: string, c: Pick<ClipItem, "id" | "start" | "end"
   dropClipEl(c.id);
   return copy;
 }
-/** Copies of clips that were deleted from this review. */
-async function pruneClips(sid: string, clips: readonly ClipItem[]) {
-  const live = new Set(clips.map((c) => clipKey(sid, c.id)));
-  for (const k of await idb.keys("shots")) if (k.startsWith(`${sid}/clip-`) && !live.has(k)) await idb.del("shots", k);
+/** Clips and pictures that were deleted from this review. */
+async function pruneMedia(sid: string, clips: readonly ClipItem[], points: readonly Point[]) {
+  const live = new Set([...clips.map((c) => clipKey(sid, c.id)), ...points.map((p) => `${sid}/${p.screenshot}`)]);
+  for (const k of await idb.keys("shots")) if ((k.startsWith(`${sid}/clip-`) || k.startsWith(`${sid}/shot-`)) && !live.has(k)) await idb.del("shots", k);
 }
+/** Give every clip in the page a moment, so it has a note, a quote and a section like any other. */
+function link(suggested = false) {
+  const made = linkClips(S.points, [...S.clips].sort((a, b) => +inPage(b) - +inPage(a)), S.segments, (c) => placeClips([c], reviewBuckets(), S.points.points, S.rv)[0] ?? null, () => true, (c) => inPage(c) || (suggested && !!c.ai));
+  for (const p of made) if (S.clips.some((c) => c.point === p.id && c.ai && !inPage(c))) p.ai = true;
+}
+const clipOf = (p: Point) => S.clips.find((c) => c.point === p.id);
 const presetClip = (n: number) => {
   if (!needVideo("cut clips")) return;
   const end = video.currentTime, c = addClip(end - n, end);
@@ -1354,7 +1374,7 @@ function applyFill(raw: string) {
   const res = parseExegesis(raw, exegesisBuckets(S.mode, S.points.points), S.duration || Infinity, S.segments, bucketsFor(S.mode).map((b) => b.id));
   if (!Object.keys(res.sections).length && !res.points.length) throw new Error("That answer had nothing for this review. Try again.");
   const again = Object.keys(S.rv.sections).length > 0, sid = S.sid;
-  const was = structuredClone({ rv: S.rv, points: S.points, chapters: S.chapters, fixes: S.fixes, title: S.title }), wasGame = S.segments.map((g) => g.game), wasClips = [...S.clips];
+  const was = structuredClone({ rv: S.rv, points: S.points, chapters: S.chapters, fixes: S.fixes, title: S.title }), wasGame = S.segments.map((g) => g.game), wasClips = [...S.clips], wasHome = S.clips.map((c) => [c.point, c.bucket] as const);
   const { filled, kept } = applyDraft(S.rv, res.sections);
   const file = S.base.replace(/[_]+/g, " ");
   if (res.head.title && (!S.title.trim() || S.title === file || S.title === S.base)) { S.title = res.head.title; S.rv.ai_head = true; }
@@ -1366,14 +1386,16 @@ function applyFill(raw: string) {
     S.clips = S.clips.filter((c) => c.page || !(c.ai && c.status === "suggested"));
     for (const c of res.clips) if (!S.clips.some((k) => Math.abs(k.start - c.start) < 3)) S.clips.push({ id: rid(), start: c.start, end: c.end, title: c.title, why: c.why, status: "suggested", ai: true, target: "orig" });
   }
-  S.fixes = res.fixes;
   if (res.game) { const own = new Set(res.game); S.segments.forEach((g, i) => { if (own.has(i)) g.game = true; else delete g.game; }); }
+  S.fixes = res.fixes;
+  link(true);
   S.pipe.draft = "done"; setProg(1, "Your review is filled in."); setTab("R");
   const msg = `Wrote ${filled.length} sections from ${sorted} ${sorted === 1 ? "moment" : "moments"}.${kept.length ? ` Kept ${kept.length} you edited.` : ""}`;
-  if (again) undoToast(msg, () => { if (S.sid !== sid) return; S.rv = was.rv; Object.assign(S, { points: was.points, chapters: was.chapters, fixes: was.fixes, title: was.title, clips: wasClips }); S.segments.forEach((g, i) => { if (wasGame[i]) g.game = true; else delete g.game; }); renderAll(); schedulePersist(); });
+  if (again) undoToast(msg, () => { if (S.sid !== sid) return; wasClips.forEach((c, i) => { [c.point, c.bucket] = wasHome[i]; }); S.rv = was.rv; Object.assign(S, { points: was.points, chapters: was.chapters, fixes: was.fixes, title: was.title, clips: wasClips }); S.segments.forEach((g, i) => { if (wasGame[i]) g.game = true; else delete g.game; }); renderAll(); schedulePersist(); });
   else toast(msg, "ok");
   renderFileInfo();
   changed("segments", "review", "points", "clips", "markers");
+  void addPictures(true);
 }
 
 /* ---- the no-key way: copy the request into any AI chat, paste the answer back ---- */
@@ -1736,7 +1758,7 @@ $("segList").addEventListener("click", (e) => {
   }
   else if (b.dataset.act === "clip") {
     if (!needVideo("cut clips")) return;
-    const st = Math.max(0, g.s - 2), c = addClip(st, Math.min(S.duration || Infinity, st + S.settings.presets[1]));
+    const at = clipAround(S.segments, g.s + 0.01, S.duration || Infinity), c = addClip(at.start, at.end);
     if (c) exportClip(c);
   }
 });
@@ -1802,30 +1824,116 @@ async function shotUrl(name: string) {
   if (!blob) return null;
   const u = URL.createObjectURL(blob); shotUrls.set(key, u); return u;
 }
-/** One moment under its section: the note is editable in place, with the reviewer's own words below. */
+/** Moments Claude is writing the note for right now. */
+const asking = new Set<string>();
+const canGrab = () => !!S.file && !audioOnly();
+/** One moment under its section: a note, the words said there, and a picture or a clip. All of it is edited in place. */
 function momentEl(p: Point) {
   const sel = el("select", { "data-b": p.id, "aria-label": "Move to another section" }) as HTMLSelectElement; bucketOptions(sel, p.bucket);
+  const c = clipOf(p), film = c && inPage(c), can = canGrab();
   const img = el("img", { class: "shot", alt: `Screenshot at ${fmt(p.shot_time ?? p.time)}`, hidden: !p.screenshot }) as HTMLImageElement;
-  if (p.screenshot) shotUrl(p.screenshot).then((u) => { if (u) img.src = u; else img.hidden = true; });
-  const canGrab = !!S.file && !audioOnly();
+  if (p.screenshot && !film) shotUrl(p.screenshot).then((u) => { if (u) img.src = u; else img.hidden = true; });
+  const btn = (a: string, text: string, cls = "") => el("button", { class: `btn sm ${cls}`, type: "button", "data-a": a, text });
   return el("div", { class: "moment", "data-id": p.id, tabindex: -1 },
     el("button", { class: "tc", type: "button", "data-a": "seek", text: fmt(p.time), title: "Jump there" }),
     el("div", { class: "mbody" },
-      el("textarea", { id: "pt-" + p.id, "data-t": p.id, rows: 1, placeholder: "What did you think?", "aria-label": "Note at " + fmt(p.time) }, p.text),
-      p.quote ? el("div", { class: "said" }, quoteIsGame(p, S.segments) ? el("span", { text: "From the game: " }) : null, el("q", { text: p.quote })) : null, img,
+      el("textarea", { id: "pt-" + p.id, "data-t": p.id, rows: 1, placeholder: asking.has(p.id) ? "Claude is writing this…" : "What did you think?", "aria-label": "Note at " + fmt(p.time) }, p.text),
+      quoteIsGame(p, S.segments) ? el("span", { class: "muted small gamesaid", text: "From the game:" }) : null,
+      el("textarea", { class: "said" + (p.quote ? "" : " none"), id: "pq-" + p.id, "data-q": p.id, rows: 1, placeholder: "What you said", "aria-label": "What you said at " + fmt(p.time) }, p.quote),
+      film ? null : img,
+      c ? el("div", { class: "sclip" + (film ? "" : " offer"), "data-clip": c.id },
+        film && c.status !== "saving" ? clipVideo(c) : null,
+        c.status === "saving" ? el("p", { class: "muted small", text: "Getting your clip ready…" })
+          : film ? null : el("div", { class: "row" }, el("span", { class: "muted small", text: `${c.ai ? "Suggested clip" : "Clip"}, ${Math.round(c.end - c.start)} seconds` }), btn("keep", p.screenshot ? "Use the clip" : "Add clip", "tonal"), btn("prev", "Play"), btn("rm", "Remove")),
+        c.error ? el("p", { class: "errtext", text: c.error }) : null,
+        film ? el("div", { class: "acts" }, clipTime(c, "start"), el("span", { class: "muted", text: "to" }), clipTime(c, "end"), btn("rm", p.screenshot ? "Use the picture" : "Remove clip")) : null) : null,
       el("div", { class: "acts" }, sel,
-        canGrab ? el("button", { class: "btn sm", type: "button", "data-a": "shot", text: p.screenshot ? "New screenshot" : "Add screenshot" }) : null,
-        canGrab && !S.clips.some((c) => c.point === p.id) ? el("button", { class: "btn sm", type: "button", "data-a": "clip", text: "Add clip" }) : null,
-        canGrab ? null : el("button", { class: "btn sm", type: "button", "data-a": "pick", text: "Pick the recording to add a screenshot or clip" }),
-        p.screenshot ? el("button", { class: "btn sm", type: "button", "data-a": "unshot", text: "Remove screenshot" }) : null,
-        el("button", { class: "btn sm danger", type: "button", "data-a": "del", text: "Delete" }))));
+        can && !film ? btn("shot", p.screenshot ? "Use the frame in the player" : "Add picture") : null,
+        can && !c ? btn("clip", "Add clip") : null,
+        can ? null : btn("pick", "Pick the recording to add a picture or clip"),
+        p.screenshot && !film ? btn("unshot", "Remove picture") : null,
+        !p.text.trim() && !asking.has(p.id) && canAsk() ? btn("ask", "Let Claude write the note") : null,
+        btn("del", "Delete", "danger"))));
 }
-/** Take the frame at a moment's time and keep it with the moment. */
-async function addShot(p: Point): Promise<boolean> {
+/** Claude can answer by itself: no copying and pasting. */
+const canAsk = () => S.segments.length > 0 && S.settings.rProv !== "chat" && !draftBlocker();
+/** Have Claude write a moment's note, and choose its section when `sort` is set. */
+async function askNote(p: Point, sort: boolean) {
+  const sid = S.sid;
+  asking.add(p.id); renderReview();
+  try {
+    const prompt = momentPrompt({ title: S.title, mode: S.mode, time: p.time, quote: p.quote, note: p.text, segments: S.segments });
+    const raw = S.settings.rProv === "account" ? (await P.sample!(prompt, { cache: false })).text : await viaApi(prompt);
+    if (S.sid !== sid || !S.points.points.includes(p)) return;
+    const got = parseMoment(raw, S.mode, p.time, S.segments), wrote = !p.text.trim() && !!got.text, move = sort && !!got.bucket;
+    updatePoint(S.points, p.id, { ...(wrote ? { text: got.text, ...(got.quote ? { quote: got.quote } : {}) } : {}), ...(move ? { bucket: got.bucket } : {}), ...(wrote ? { ai: true } : {}) });
+    if (!wrote && !p.text.trim()) toast("Claude heard nothing about the game there. Write the note yourself.");
+    else if (move) toast(`Claude put it in ${plainLabel(got.bucket)}.`, "ok", { label: "Show it", fn: () => showMoment(p.id) });
+  } catch (e) { if (S.sid === sid && !isCancel(e)) toast("Claude couldn't write the note: " + errText(e), "error"); }
+  finally {
+    asking.delete(p.id);
+    // An empty box may still have the cursor in it, and that stops the list from being rebuilt.
+    const box = document.getElementById("pt-" + p.id) as HTMLTextAreaElement | null; if (box && !box.value) box.value = p.text;
+    if (S.sid === sid) changed("points", "review");
+  }
+}
+const showMoment = (id: string) => { setTab("R"); setTimeout(() => document.querySelector(`.moment[data-id="${id}"]`)?.scrollIntoView({ block: "center" }), 50); };
+
+/** A tiny grey copy of a picture, to tell when two show the same thing. */
+async function thumb(b: Blob) {
+  const bmp = await createImageBitmap(b, { resizeWidth: 32, resizeHeight: 18, resizeQuality: "medium" }), cv = document.createElement("canvas");
+  cv.width = 32; cv.height = 18;
+  const g = cv.getContext("2d")!; g.drawImage(bmp, 0, 0); bmp.close();
+  const d = g.getImageData(0, 0, 32, 18).data, out: number[] = [];
+  for (let i = 0; i < d.length; i += 4) out.push((d[i] * 3 + d[i + 1] * 6 + d[i + 2]) / 10);
+  return out;
+}
+const alike = (a: readonly number[], b: readonly number[]) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length < 3;
+const noPicture = () => S.points.points.filter((p) => { const c = clipOf(p); return !p.screenshot && !(c && inPage(c)); });
+let shooting = "";
+/** Take the picture for every moment that has none, without moving the player. Two moments in a section never get the same picture. */
+async function addPictures(quiet = false) {
+  if (!canGrab() || shooting) { if (!quiet) needVideo("take pictures"); return; }
+  const sid = S.sid!, file = S.file!, todo = noPicture().sort((a, b) => a.time - b.time), seen = new Map<string, number[][]>();
+  if (!todo.length) return;
+  shooting = sid; let added = 0, failed = 0;
+  try {
+    for (const p of S.points.points) if (p.screenshot) { const b = await idb.get<Blob>("shots", `${sid}/${p.screenshot}`); if (b) seen.set(p.bucket, [...(seen.get(p.bucket) ?? []), await thumb(b)]); }
+    for (const [i, p] of todo.entries()) {
+      if (S.sid !== sid || S.file !== file) return;
+      $("picsTxt").textContent = `Taking pictures: ${i + 1} of ${todo.length}`;
+      if (!S.points.points.includes(p) || p.screenshot) continue;
+      const mine = seen.get(p.bucket) ?? [];
+      for (const dt of [0, 4, -4]) {
+        const at = p.time + dt; if (at < 0 || (S.duration && at > S.duration - 0.1)) continue;
+        try {
+          const { blob, time } = await grabFrame(video, file, at), t = await thumb(blob);
+          if (mine.some((m) => alike(m, t))) continue;
+          const name = shotName(p.id);
+          if (S.sid !== sid || !S.points.points.includes(p) || p.screenshot || !(await idb.put("shots", `${sid}/${name}`, blob))) break;
+          Object.assign(p, { screenshot: name, shot_time: time }); mine.push(t); seen.set(p.bucket, mine); added++;
+          if (added % 4 === 0) changed("points");
+          break;
+        } catch { failed++; break; }
+      }
+    }
+  } finally {
+    shooting = "";
+    if (S.sid === sid) {
+      tried = sid; changed("points");
+      if (added) toast(`Added ${added === 1 ? "1 picture" : `${added} pictures`}.`, "ok");
+      else if (!quiet) toast(failed ? "Couldn't read pictures from this recording." : "The moments left look the same as ones that already have a picture.", failed ? "error" : undefined);
+    }
+  }
+}
+/** The review whose missing pictures were already looked for: the ones left look like others in their section. */
+let tried = "";
+/** Take the frame at `at` and keep it with the moment. */
+async function addShot(p: Point, at = p.time): Promise<boolean> {
   if (!needVideo("take screenshots")) return false;
   try {
-    if (!video.error && video.readyState >= HTMLMediaElement.HAVE_METADATA && Math.abs(video.currentTime - p.time) > 0.5) {
-      seek(p.time);
+    if (!video.error && video.readyState >= HTMLMediaElement.HAVE_METADATA && Math.abs(video.currentTime - at) > 0.5) {
+      seek(at);
       await new Promise<void>((resolve) => {
         const done = () => { clearTimeout(timer); video.removeEventListener("seeked", done); video.removeEventListener("error", done); resolve(); };
         const timer = setTimeout(done, 2000);
@@ -1833,7 +1941,7 @@ async function addShot(p: Point): Promise<boolean> {
         video.addEventListener("error", done, { once: true });
       });
     }
-    const { blob, time } = await grabFrame(video, S.file!, p.time);
+    const { blob, time } = await grabFrame(video, S.file!, at);
     const name = shotName(p.id);
     if (!(await idb.put("shots", `${S.sid}/${name}`, blob))) throw new Error("the browser wouldn't store it");
     if (p.screenshot) { revokeShot(S.sid, p.screenshot); await idb.del("shots", `${S.sid}/${p.screenshot}`); }
@@ -1846,21 +1954,23 @@ async function momentAction(b: HTMLElement, item: HTMLElement) {
   const a = b.dataset.a;
   if (a === "seek") seek(p.time);
   else if (a === "del") {
-    const removed = deletePoint(S.points, id), sid = S.sid;
-    changed("points");
-    if (removed) undoToast("Moment deleted.", () => { S.points.points.push(removed); changed("points"); }, async () => {
+    const c = clipOf(p), removed = deletePoint(S.points, id), sid = S.sid;
+    if (c) S.clips = S.clips.filter((x) => x !== c);
+    changed("points", "clips");
+    if (removed) undoToast("Moment deleted.", () => { if (S.sid !== sid) return; S.points.points.push(removed); if (c) S.clips.push(c); changed("points", "clips"); }, async () => {
       if (removed.screenshot) { revokeShot(sid, removed.screenshot); await idb.del("shots", `${sid}/${removed.screenshot}`); }
     });
   }
   else if (a === "pick") pickVideo();
   else if (a === "clip") {
     if (!needVideo("add clips")) return;
-    const c = addClip(p.time - 2, p.time + 13, { bucket: p.bucket, point: p.id });
+    const at = clipAround(S.segments, p.time, S.duration || Infinity), c = addClip(at.start, at.end, { point: p.id });
     if (c) { updatePoint(S.points, id, { ai: undefined }); changed("points"); addToPage(c); }
   }
   else if (a === "shot") {
-    if (await addShot(p)) toast("Screenshot added.", "ok");
-  } else if (a === "unshot") {
+    if (await addShot(p, p.screenshot ? video.currentTime : p.time)) toast("Picture added.", "ok");
+  } else if (a === "ask") void askNote(p, false);
+  else if (a === "unshot") {
     if (p.screenshot) { revokeShot(S.sid, p.screenshot); await idb.del("shots", `${S.sid}/${p.screenshot}`); }
     updatePoint(S.points, id, { screenshot: null, shot_time: null });
     changed("points");
@@ -1888,31 +1998,17 @@ function clipVideo(c: ClipItem) {
   return v;
 }
 /** Which section a clip shows in now ("" = the end of the page). */
-const clipHome = (c: ClipItem) => placeClips([c], reviewBuckets(), S.points.points, S.rv)[0] ?? "";
+const clipHome = (c: ClipItem) => S.points.points.find((p) => p.id === c.point)?.bucket ?? c.bucket ?? "";
 function clipSection(c: ClipItem) {
-  const sel = el("select", { "data-csec": c.id, "aria-label": "Section" });
-  bucketOptions(sel, clipHome(c)); sel.append(el("option", { value: "", text: "End of the page" })); sel.value = clipHome(c);
+  const sel = el("select", { "data-csec": c.id, "aria-label": "Section" }), home = clipHome(c);
+  bucketOptions(sel, home); if (!home) sel.append(el("option", { value: "", text: "End of the page" })); sel.value = home;
   return sel;
 }
 const clipTime = (c: ClipItem, which: "start" | "end") => el("input", { type: "text", class: "time", value: fmt(c[which]), "data-time": which, inputmode: "numeric", "aria-label": which === "start" ? "Clip start" : "Clip end" });
-function sectionClipEl(c: ClipItem) {
-  const added = inPage(c), secs = `${Math.round(c.end - c.start)} seconds`, saving = c.status === "saving";
-  return el("div", { class: "moment sclip" + (added ? "" : " offer"), "data-clip": c.id, tabindex: -1 },
-    el("button", { class: "tc", type: "button", "data-a": "seek", text: fmt(c.start), title: "Jump there" }),
-    el("div", { class: "mbody" },
-      added && !saving ? clipVideo(c) : null,
-      added ? el("input", { type: "text", class: "cliptitle", value: c.title, "data-title": "1", placeholder: saving ? "Getting your clip ready…" : S.points.points.find((p) => p.id === c.point)?.text || "Caption", "aria-label": "Caption" })
-        : el("p", {}, el("b", { text: c.ai ? "Suggested clip: " : "Clip: " }), `${c.title || fmt(c.start)}, ${secs}`),
-      c.error ? el("p", { class: "errtext", text: c.error }) : null,
-      el("div", { class: "acts" },
-        added ? [clipTime(c, "start"), el("span", { class: "muted", text: "to" }), clipTime(c, "end"), clipSection(c)]
-          : [el("button", { class: "btn sm tonal", type: "button", "data-a": "keep", text: "Add this clip" }), el("button", { class: "btn sm", type: "button", "data-a": "prev", text: "Play" })],
-        el("button", { class: "btn sm danger", type: "button", "data-a": "rm", text: "Delete" }))));
-}
 function clipAction(c: ClipItem, a: string | undefined) {
   if (a === "seek") seek(c.start);
   else if (a === "prev") { if (!needFile("play clips")) return; seek(c.start); video.play().catch(() => {}); S.previewEnd = c.end; }
-  else if (a === "keep") addToPage(c);
+  else if (a === "keep") { const p = S.points.points.find((x) => x.id === c.point); if (p) delete p.ai; addToPage(c); }
   else if (a === "out") { c.page = false; changed("clips"); }
   else if (a === "save") void exportClip(c);
   else if (a === "rm") {
@@ -1926,7 +2022,7 @@ function clipField(t: EventTarget | null) {
   if (!(t instanceof HTMLInputElement || t instanceof HTMLSelectElement)) return false;
   const id = t.dataset.csec || t.closest<HTMLElement>("[data-clip]")?.dataset.clip, c = S.clips.find((x) => x.id === id); if (!c) return false;
   const which = t.dataset.time as "start" | "end" | undefined;
-  if (t.dataset.csec) { c.bucket = t.value; changed("clips"); return true; }
+  if (t.dataset.csec) { if (c.point) updatePoint(S.points, c.point, { bucket: t.value, ai: undefined }); else { c.bucket = t.value; link(); } changed("clips", "points"); return true; }
   if (t.dataset.title) { c.title = t.value.trim(); changed("clips"); return true; }
   if (!which) return false;
   const at = parseClock(t.value), next = { start: c.start, end: c.end, ...(at === null ? {} : { [which]: at }) };
@@ -1950,32 +2046,34 @@ const adder = (() => {
   const time = el("input", { type: "text", class: "time", id: "addTime", inputmode: "numeric", "aria-label": "Time in the recording" });
   const to = el("select", { id: "addTo", "aria-label": "Section" });
   const quote = el("div", { class: "said" });
-  const note = el("input", { type: "text", id: "addNote", autocomplete: "off", placeholder: "What did you think?", "aria-label": "Your note" });
-  const shot = el("input", { type: "checkbox", id: "addShot" }), clip = el("input", { type: "checkbox", id: "addClip" });
-  shot.checked = true;
+  const near = el("div", { class: "row near" });
+  const note = el("input", { type: "text", id: "addNote", autocomplete: "off", "aria-label": "Your note" });
+  const kind = (id: string, text: string) => { const r = el("input", { type: "radio", name: "addMedia", id }); return { r, l: el("label", { class: "tick" }, r, text) }; };
+  const shot = kind("addShot", "Picture"), clip = kind("addClip", "Clip"), none = kind("addNone", "Just the note");
+  shot.r.checked = true;
   const len = el("select", { id: "addLen", "aria-label": "Clip length" });
-  const media = el("div", { class: "row" }, el("label", { class: "tick" }, shot, "Screenshot"), el("label", { class: "tick" }, clip, "Clip"), len);
-  const pick = el("button", { class: "btn sm", type: "button", text: "Pick the recording to add a screenshot or clip", onclick: () => pickVideo() });
+  const media = el("div", { class: "row", role: "group", "aria-label": "Show" }, shot.l, clip.l, none.l, len);
+  const pick = el("button", { class: "btn sm", type: "button", text: "Pick the recording to add a picture or clip", onclick: () => pickVideo() });
   const root = el("form", { id: "adder", class: "adder" },
-    el("div", { class: "row" }, el("label", { for: "addTime", text: "Add at" }), time, to), quote, note, media, pick,
+    el("div", { class: "row" }, el("label", { for: "addTime", text: "Add at" }), time, to), quote, near, note, media, pick,
     el("div", { class: "row" }, el("button", { class: "btn tonal", type: "submit", text: "Add" }), el("button", { class: "btn", type: "button", text: "Cancel", onclick: () => closeAdder() })));
-  return { root, time, to, quote, note, shot, clip, len, media, pick };
+  return { root, time, to, quote, near, note, shot: shot.r, clip: clip.r, len, media, pick };
 })();
-function lineAt(t: number) {
-  let hit: Seg | null = null;
-  for (const g of S.segments) { if (g.s > t + 0.3) break; hit = g; }
-  return hit && t <= hit.e + 2 ? hit.t : "";
-}
 function setAddTime(t: number) {
   if (!addAt) return;
   addAt.time = t; adder.time.value = fmt(t);
-  addAt.quote = lineAt(t);
+  addAt.quote = quoteAt(S.segments, t);
   adder.quote.textContent = ""; adder.quote.hidden = !addAt.quote;
   if (addAt.quote) adder.quote.append(el("q", { text: addAt.quote }));
+  // The same thing twice is the usual slip: point at the moment that is there already.
+  const near = S.points.points.filter((p) => Math.abs(p.time - t) <= 5).sort((a, b) => Math.abs(a.time - t) - Math.abs(b.time - t))[0];
+  adder.near.textContent = ""; adder.near.hidden = !near;
+  if (near) adder.near.append(el("span", { class: "small grow", text: `You already have this moment in ${plainLabel(near.bucket)}${near.text ? `: ${near.text}` : "."}` }),
+    el("button", { class: "btn sm", type: "button", text: "Use that one", onclick: () => { closeAdder(); renderReview(); showMoment(near.id); setTimeout(() => document.getElementById("pt-" + near.id)?.focus({ preventScroll: true }), 60); } }));
 }
 function renderAdder() {
   if (!addAt) return;
-  const can = !!S.file && !audioOnly();
+  const can = canGrab();
   adder.media.hidden = !can; adder.pick.hidden = can; adder.len.hidden = !adder.clip.checked;
 }
 /** `where` = a section, or "" for under the video. */
@@ -1984,15 +2082,16 @@ function openAdder(where: string, time = video.currentTime || 0) {
   video.pause();
   if (!addAt) adder.note.value = "";
   addAt = { where, time, quote: "" };
-  const n = adder.len.value;
+  const n = adder.len.value, ask = canAsk();
+  adder.note.placeholder = ask ? "What did you think? Leave it empty and Claude writes it." : "What did you think?";
   adder.len.textContent = "";
-  adder.len.append(...S.settings.presets.map((s) => el("option", { value: s, text: `Last ${s} seconds` })), el("option", { value: -15, text: "Next 15 seconds" }));
-  adder.len.value = n || String(S.settings.presets[1] ?? 15); if (adder.len.selectedIndex < 0) adder.len.selectedIndex = 0;
+  adder.len.append(el("option", { value: 0, text: "Around what you said" }), ...S.settings.presets.map((s) => el("option", { value: s, text: `Last ${s} seconds` })), el("option", { value: -15, text: "Next 15 seconds" }));
+  adder.len.value = n || "0"; if (adder.len.selectedIndex < 0) adder.len.selectedIndex = 0;
   adder.to.hidden = !!where;
   if (!where) {
-    const guess = lastSec || placeClips([{ start: time, end: time }], reviewBuckets(), S.points.points, S.rv)[0] || "";
+    const guess = ask ? "" : lastSec || placeClips([{ start: time, end: time }], reviewBuckets(), S.points.points, S.rv)[0] || "";
     bucketOptions(adder.to, guess);
-    adder.to.prepend(el("option", { value: "", text: "Choose a section" })); adder.to.value = guess;
+    adder.to.prepend(el("option", { value: "", text: ask ? "Claude chooses the section" : "Choose a section" })); adder.to.value = guess;
     $("markerBar").after(adder.root);
   }
   setAddTime(time); renderAdder();
@@ -2000,7 +2099,7 @@ function openAdder(where: string, time = video.currentTime || 0) {
   adder.root.scrollIntoView({ block: "nearest" }); adder.note.focus();
 }
 function closeAdder() { addAt = null; adder.root.remove(); }
-adder.clip.addEventListener("change", renderAdder);
+adder.media.addEventListener("change", renderAdder);
 adder.time.addEventListener("change", () => {
   const t = parseClock(adder.time.value);
   if (t === null || !addAt || (S.duration && t > S.duration + 0.5)) { toast("Use a time like 12:34.", "error"); if (addAt) setAddTime(addAt.time); return; }
@@ -2009,20 +2108,23 @@ adder.time.addEventListener("change", () => {
 adder.root.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!addAt) return;
-  const { where, time, quote } = addAt, bucket = where || adder.to.value, text = adder.note.value.trim();
-  const can = !!S.file && !audioOnly(), shot = can && adder.shot.checked, clip = can && adder.clip.checked, n = +adder.len.value;
-  if (!bucket) { toast("Choose a section first.", "error"); adder.to.focus(); return; }
-  if (!text && !shot && !clip) { toast("Write a note first.", "error"); adder.note.focus(); return; }
+  const { where, time, quote } = addAt, chosen = where || adder.to.value, text = adder.note.value.trim(), ask = canAsk();
+  const can = canGrab(), shot = can && adder.shot.checked, clip = can && adder.clip.checked, n = +adder.len.value;
+  if (!chosen && !ask) { toast("Choose a section first.", "error"); adder.to.focus(); return; }
+  if (!text && !shot && !clip && !(ask && quote)) { toast("Write a note first.", "error"); adder.note.focus(); return; }
   document.querySelectorAll("#toasts .error").forEach((x) => x.remove());
-  closeAdder(); lastSec = bucket;
-  // A clip on its own needs no note beside it.
-  const p = text || shot ? newPoint(S.points, { bucket, quote, time, text, screenshot: null, shot_time: null }) : null;
-  const fwd = n < 0 || time < 1, c = clip ? addClip(fwd ? time : time - n, fwd ? time + Math.abs(n) : time, { bucket, ...(p ? { point: p.id } : {}) }) : null;
+  // Until Claude answers, it waits in the section that talks about that time.
+  const bucket = chosen || placeClips([{ start: time, end: time }], reviewBuckets(), S.points.points, S.rv)[0] || lastSec || bucketsFor(S.mode)[0].id;
+  closeAdder(); if (chosen) lastSec = chosen;
+  const p = newPoint(S.points, { bucket, quote, time, text, screenshot: null, shot_time: null, mine: true });
+  const r = n === 0 ? clipAround(S.segments, time, S.duration || Infinity) : n < 0 || time < 1 ? { start: time, end: time + Math.abs(n) } : { start: time - n, end: time };
+  const c = clip ? addClip(r.start, r.end, { point: p.id }) : null;
+  const sort = !chosen, help = ask && (sort || (!text && !!quote));
   changed("points");
-  if (p && shot) await addShot(p);
+  if (help) void askNote(p, sort);
+  if (shot) await addShot(p);
   if (c) addToPage(c);
-  const show = () => { setTab("R"); setTimeout(() => (document.querySelector(p ? `.moment[data-id="${p.id}"]` : `.sclip[data-clip="${c?.id}"]`) as HTMLElement | null)?.scrollIntoView({ block: "center" }), 50); };
-  if (where) show(); else toast(`Added to ${plainLabel(bucket)}.`, "ok", { label: "Show it", fn: show });
+  if (where) showMoment(p.id); else if (!sort) toast(`Added to ${plainLabel(bucket)}.`, "ok", { label: "Show it", fn: () => showMoment(p.id) });
 });
 $("pinBtn").addEventListener("click", () => { if (needFile("add a moment")) openAdder(""); });
 
@@ -2058,7 +2160,7 @@ function renderReviewButtons() {
   if (upFor !== S.sid) $("upInfo").hidden = true;
   why($("exportWhy"), xb);
   const nSaved = S.clips.filter(inPage).length;
-  $("exportClips").textContent = nSaved ? `${nSaved === 1 ? "1 clip plays" : `${nSaved} clips play`} inside the page.` : S.clips.length ? "Add a clip to a section and it plays inside the page." : "";
+  $("exportClips").textContent = nSaved ? `${nSaved === 1 ? "1 clip plays" : `${nSaved} clips play`} inside the page.` : S.clips.length ? "Add a clip to a moment and it plays inside the page." : "";
   const rp = RP[S.settings.rProv];
   $("draftInfo").textContent = rp.kind === "chat" ? "Free, no API key" : `With ${rp.label.split(" (")[0]}`;
 }
@@ -2073,7 +2175,6 @@ function renderReview() {
   renderAddSec(buckets);
   if (active instanceof HTMLTextAreaElement && list.contains(active)) { renderReviewButtons(); renderDraftBanner(buckets); return; } // don't rebuild under the cursor
   const typing = active instanceof HTMLElement && adder.root.contains(active) && list.contains(active) ? active : null;
-  const homes = placeClips(S.clips, buckets, S.points.points, S.rv);
   list.textContent = "";
   if (!buckets.length && S.busy === "draft") { list.append(skeleton(4)); return; }
   if (!buckets.length) {
@@ -2081,16 +2182,15 @@ function renderReview() {
   }
   for (const b of buckets) {
     const s = S.rv.sections[b], draft = !!(s?.draft && s.prose.trim()), pts = S.points.points.filter((p) => p.bucket === b).sort((x, y) => x.time - y.time), aiPts = pts.some((p) => p.ai);
-    const todo = draft || aiPts, clips = S.clips.filter((_, i) => homes[i] === b);
-    const items = [...pts.map((p) => ({ t: p.time, e: momentEl(p) })), ...clips.map((c) => ({ t: c.start, e: sectionClipEl(c) }))].sort((x, y) => x.t - y.t);
+    const todo = draft || aiPts;
     list.append(el("section", { class: "sec-item" + (todo ? " todo" : ""), "data-b": b },
       el("div", { class: "hd" },
         el("h3", { text: plainLabel(b) }),
         todo ? el("button", { class: "btn sm tonal", type: "button", "data-a": "sign", text: "Looks right", "aria-label": `${plainLabel(b)} looks right` }) : s?.prose.trim() ? el("span", { class: "checked", text: "Checked" }) : null),
       el("div", { class: "sec-body" },
         el("textarea", { class: "prose", "data-sec": b, id: "sec-" + b, rows: 2, "aria-label": plainLabel(b), placeholder: "Write this section" }, s?.prose || ""),
-        items.length ? el("div", { class: "moments" }, items.map((x) => x.e)) : null,
-        addAt?.where === b ? adder.root : el("button", { class: "btn sm addhere", type: "button", "data-a": "add", text: "Add a note, screenshot or clip" }))));
+        pts.length ? el("div", { class: "moments" }, pts.map(momentEl)) : null,
+        addAt?.where === b ? adder.root : el("button", { class: "btn sm addhere", type: "button", "data-a": "add", text: "Add a moment" }))));
   }
   renderDraftBanner(buckets);
   renderReviewButtons();
@@ -2110,12 +2210,18 @@ $("addSec").addEventListener("change", (e) => {
 function renderDraftBanner(buckets: readonly string[]) {
   const d = unreviewedDrafts(S.rv, buckets, S.points.points).length + (S.rv.ai_head ? 1 : 0);
   $("draftBanner").hidden = !d;
+  const bare = noPicture().length, sug = S.clips.filter((c) => c.point && c.status === "suggested" && !inPage(c)).length, can = canGrab();
+  $("picsRow").hidden = !buckets.length || !(shooting === S.sid || (can && ((bare && tried !== S.sid) || sug)));
+  $("picsBtn").hidden = !!shooting || !bare || tried === S.sid; $("picsBtn").textContent = `Add ${bare === 1 ? "1 picture" : `${bare} pictures`}`;
+  $("clipsBtn").hidden = !!shooting || !sug; $("clipsBtn").textContent = `Add ${sug === 1 ? "1 clip" : `${sug} clips`}`;
+  if (!shooting) $("picsTxt").textContent = `${[bare && tried !== S.sid ? `${bare} ${bare === 1 ? "moment has" : "moments have"} no picture.` : "", sug ? `Claude suggests ${sug === 1 ? "1 clip" : `${sug} clips`}.` : ""].filter(Boolean).join(" ")}`;
   $("draftBannerTxt").textContent = `${d} ${d === 1 ? "part" : "parts"} left to check. Click any text to change it.`;
 }
 $("secList").addEventListener("input", (e) => {
   if (!(e.target instanceof HTMLTextAreaElement)) return;
   grow(e.target);
   const pid = e.target.dataset.t; if (pid) { updatePoint(S.points, pid, { text: e.target.value, ai: undefined }); schedulePersist(); renderCounts(); return; }
+  const qid = e.target.dataset.q; if (qid) { e.target.classList.toggle("none", !e.target.value.trim()); updatePoint(S.points, qid, { quote: e.target.value, ai: undefined }); schedulePersist(); renderCounts(); return; }
   const b = e.target.dataset.sec; if (!b) return;
   const cur = S.rv.sections[b];
   S.rv.sections[b] = { prose: e.target.value, draft: cur ? cur.draft : false, edited: true };
@@ -2127,7 +2233,7 @@ $("secList").addEventListener("focusout", () => setTimeout(() => { if (!$("secLi
 $("secList").addEventListener("focusin", (e) => { const b = (e.target as Element).closest<HTMLElement>(".sec-item")?.dataset.b; if (b) lastSec = b; });
 $("secList").addEventListener("change", (e) => {
   if (clipField(e.target) || !(e.target instanceof HTMLSelectElement)) return;
-  const id = e.target.dataset.b; if (id) { e.target.focus(); updatePoint(S.points, id, { bucket: e.target.value, ai: undefined }); for (const c of S.clips) if (c.point === id) c.bucket = e.target.value; changed("points", "review"); }
+  const id = e.target.dataset.b; if (id) { e.target.focus(); updatePoint(S.points, id, { bucket: e.target.value, ai: undefined }); changed("points", "review", "clips"); }
 });
 $("secList").addEventListener("click", (e) => {
   const btn = (e.target as Element).closest<HTMLElement>("button[data-a]"); if (!btn) return;
@@ -2139,6 +2245,11 @@ $("secList").addEventListener("click", (e) => {
   if (S.rv.sections[b]) S.rv.sections[b].draft = false;
   for (const p of S.points.points) if (p.bucket === b) delete p.ai;
   changed("review", "points");
+});
+$("picsBtn").addEventListener("click", () => void addPictures());
+$("clipsBtn").addEventListener("click", () => {
+  if (!needVideo("add clips")) return;
+  for (const c of S.clips.filter((x) => x.point && x.status === "suggested" && !inPage(x))) clipAction(c, "keep");
 });
 $("signAll").addEventListener("click", () => {
   const was = reviewBuckets().filter((b) => S.rv.sections[b]?.draft), pts = S.points.points.filter((p) => p.ai);
@@ -2190,8 +2301,8 @@ async function pageClips(rec: SessionRecord, url: (b: Blob, name: string) => str
     }
     if (!got) { missing++; continue; }
     if (got.video.size > max) { const { video, width, height } = await pageCopy(got.video, max); got = { ...got, video, width, height }; }
-    const n = clips.length + 1;
-    clips.push({ start: c.start, end: c.end, title: c.title || rec.points?.points.find((p) => p.id === c.point && !p.screenshot)?.text || "", bucket: c.bucket, width: got.width, height: got.height,
+    const n = clips.length + 1, p = rec.points?.points.find((x) => x.id === c.point);
+    clips.push({ start: c.start, end: c.end, title: c.title || p?.text || "", bucket: p?.bucket ?? c.bucket, point: p?.id, width: got.width, height: got.height,
       src: await url(got.video, `clip-${n}.${got.video.type.includes("webm") ? "webm" : "mp4"}`), poster: got.poster && await url(got.poster, `clip-${n}.jpg`) });
   }
   return { clips, missing };
@@ -2566,7 +2677,7 @@ async function libAction(e: Event) {
     undoToast("Review deleted.", () => { pendingDel.delete(id); void renderLibrary(); }, async () => {
       pendingDel.delete(id);
       revokeSessionShots(id);
-      await idb.del("sessions", id); await idb.delPrefix("shots", id + "/");
+      await idb.del("sessions", id); await idb.delPrefix("shots", id + "/"); await recordings.drop(id); keptIds.delete(id);
       queue = queue.filter((x) => x !== id); await saveQueue(); fileCache.delete(id);
       if (id === S.sid) { Object.assign(S, fresh()); S.loaded = false; $("main").hidden = true; $("empty").hidden = false; video.removeAttribute("src"); setNotice(""); }
       void renderLibrary();
@@ -2624,7 +2735,13 @@ function resetKeyVisibility() {
     $btn(btn).setAttribute("aria-pressed", "false");
   }
 }
-function openSettings() { renderSettingsFields(); $("settings").hidden = false; $("setClose").focus(); }
+async function renderKept() {
+  const l = await recordings.list();
+  $("keptRow").hidden = !l.length;
+  $("keptTxt").textContent = `The app keeps a copy of your ${l.length === 1 ? "last recording" : `last ${l.length} recordings`} (${fmtBytes(l.reduce((a, k) => a + k.size, 0))}), so reviews open with their video.`;
+}
+$("keptClear").addEventListener("click", async () => { await recordings.clear(); keptIds.clear(); void renderKept(); toast("Copies removed. Your own files are still where you saved them.", "ok"); });
+function openSettings() { renderSettingsFields(); void renderKept(); $("settings").hidden = false; $("setClose").focus(); }
 function closeSettings() { resetKeyVisibility(); $("settings").hidden = true; renderAll(); }
 function renderSettingsFields() {
   const s = S.settings, tp = TP[s.tProv], rp = RP[s.rProv];
@@ -2889,6 +3006,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 renderMode(); renderSettingsFields(); renderClipbar(); renderPipeline();
 const bootReady = (async () => {
   await loadQueue();
+  for (const k of await recordings.list()) keptIds.add(k.id);
   await allSessions();
   renderRecent(); renderLibBadge();
   void checkModels();

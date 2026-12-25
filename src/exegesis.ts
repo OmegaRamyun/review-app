@@ -113,7 +113,7 @@ export function exegesisPrompt(input: ExegesisInput, maxChars = 240000): { promp
     "Copy each quote word for word (up to 25 words) from the line at that time. The note says what the reviewer thought, in their voice. Quote the reviewer's reaction, not the game text they were reading.",
     "game_text: every stretch of the transcript that is the game's words. Each entry is the time of its first line and the time of its last line; use the same time twice for a single line. Leave out lines where the reviewer is reacting, and lines you can't tell. Lines marked (GAME TEXT) or (REVIEWER) were settled by the reviewer: follow them.",
     "fixes: the transcript was typed by a machine, so some words are misheard. List up to 40 that are clearly wrong and that you can work out from the context: names of games, people and places, game terms, and nonsense words. \"heard\" is copied exactly from one transcript line, long enough that the same words are never right somewhere else. Leave out anything you are unsure of, and leave grammar, swearing and slang alone. Use the right words yourself in the sections and notes.",
-    "chapters: 3–10 entries, the first at 0:00. clips: 3–8 moments of 5–60 seconds that the review cites.",
+    "chapters: 3–10 entries, the first at 0:00. clips: 3–8 of your points that are better seen than read. Each clip is 5–60 seconds long, contains the time of its point, and starts at the line before the thing the reviewer reacts to.",
     "",
     `Game: ${input.title.trim() || "(untitled)"}`,
     input.who_for.trim() ? `Who it's for (reviewer's words): ${input.who_for.trim()}` : "",

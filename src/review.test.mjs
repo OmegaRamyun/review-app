@@ -86,11 +86,11 @@ test("page: escaped, plain headings, unchecked text marked, no score in rapid mo
   assert.match(full, /<h2>Controls<\/h2>/);
   assert.match(full, /Hook: &lt;grapple&gt; &amp; dash/);
   assert.doesNotMatch(full, /<grapple>/);
-  assert.match(full, /<div class="unchecked"><p>Para one\.<\/p>\n<p>Para &lt;two&gt;\.<\/p><\/div>/);
+  assert.match(full, /<div class="text unchecked"><h2>Controls<\/h2>\n<p>Para one\.<\/p>\n<p>Para &lt;two&gt;\.<\/p><\/div>/);
   assert.match(full, /src="shots\/shot-p0001-1\.jpg"/);
-  assert.match(full, /<dt>Score<\/dt><dd>7\/10/);
+  assert.match(full, /<p class="score" aria-label="Score: 7\/10">7<small>\/10<\/small>/);
   assert.match(full, /8 November 2026/);
-  assert.doesNotMatch(full, /<script|FIELD NOTES|<pre/i);
+  assert.doesNotMatch(full, /FIELD NOTES|<pre/i);
   const rapid = R.renderPage({ ...input, mode: "rapid" });
   assert.doesNotMatch(rapid, /7\/10|Score/);
   assert.match(rapid, /Quick take/);
@@ -136,10 +136,10 @@ test("saved clips play in the section that talks about them", () => {
   assert.deepEqual(R.placeClips(clips, ["overview", "controls", "bad"], pts.points, review), ["bad", "controls", null]);
   // The reviewer's own choice wins, also for a section that holds nothing else.
   assert.deepEqual(R.placeClips([{ ...clips[0], bucket: "overview" }, { ...clips[1], bucket: "" }], ["overview", "controls"], pts.points, review), ["overview", null]);
-  assert.match(R.renderPage({ title: "T", mode: "full", review, points: [], shotUrl: () => null, clips: [{ ...clips[0], bucket: "audio" }], date: "" }), /<section id="audio">\n<h2>Sound<\/h2>\n<figure/);
+  assert.match(R.renderPage({ title: "T", mode: "full", review, points: [], shotUrl: () => null, clips: [{ ...clips[0], bucket: "audio" }], date: "" }), /<section id="audio">\n<div class="solo"><div class="text"><h2>Sound<\/h2>\n<\/div><figure class="lead"/);
   const html = R.renderPage({ title: "T", mode: "full", review, points: pts.points, shotUrl: () => null, clips, date: "" });
   const sec = (id) => html.match(new RegExp(`<section id="${id}"[\\s\\S]*?</section>`))[0];
-  assert.match(sec("controls"), /<figure id="clip-1"><video controls [^>]*src="clips\/95\.mp4"/);
+  assert.match(sec("controls"), /<figure class="lead" id="clip-1"><video controls [^>]*src="clips\/95\.mp4"/);
   assert.match(sec("bad"), /src="clips\/600\.mp4"[\s\S]*<figcaption>The &lt;end&gt;<\/figcaption>/);
   assert.match(sec("clips"), /<h2>More clips<\/h2>[\s\S]*src="clips\/2000\.mp4"/);
   // Times go: readers have no recording. One that a clip elsewhere shows becomes a link.
@@ -163,4 +163,21 @@ test("filling again keeps text the reviewer edited, even before it is checked", 
   rv.ai_head = true;
   const back = R.parseReview(JSON.stringify(rv));
   assert.equal(back.sections.good.edited, true); assert.equal(back.ai_head, true); assert.ok(!("ai_head" in R.parseReview(JSON.stringify(R.emptyReview()))));
+});
+
+test("lists, scores, and one figure per moment", () => {
+  assert.deepEqual(R.textBlocks("Do this:\n- One\n- Two\n\n- Three\n\n1. First\n2) Second\n\nA line\nand another\n\n-5 is a number"), [
+    { p: "Do this:" }, { tag: "ul", items: ["One", "Two", "Three"] }, { tag: "ol", items: ["First", "Second"] }, { p: "A line\nand another" }, { p: "-5 is a number" }]);
+  const pts = emptyPoints(), add = (time, text, quote, screenshot) => newPoint(pts, { bucket: "good", time, text, quote, screenshot, shot_time: null });
+  const hook = add(100, "The hook", "I love this hook", "hook.jpg"); add(200, "The desk", "Nice desk", "desk.jpg"); add(300, "Only words", "Said it", null);
+  const review = R.emptyReview(); review.sections.good = { prose: "Fun.\n- <b>Hook</b>", draft: false };
+  const page = (score) => { review.score = score; return R.renderPage({ title: "T", mode: "full", review, points: pts.points, shotUrl: (n) => n, date: "", clips: [{ start: 500, end: 510, title: "Clip name", src: "c.mp4", poster: null, width: 16, height: 9, point: hook.id, bucket: "good" }] }); };
+  const html = page("7");
+  assert.match(html, /7<small>\/10<\/small>/); assert.match(html, /<ul><li>&lt;b&gt;Hook/);
+  assert.doesNotMatch(html, /hook\.jpg/, "the clip takes the picture's place");
+  assert.match(html, /<\/video><figcaption>The hook<q>I love this hook<\/q><\/figcaption>/, "a clip has the same words a picture has");
+  assert.match(html, /<div class="gallery"><figure><img src="desk\.jpg"[^>]*><figcaption>The desk<q>Nice desk<\/q>/);
+  assert.match(html, /<summary>1 moment from/);
+  assert.match(page("85"), /score" aria-label="Score: 85">85<\/p>/); assert.match(page("4/5"), /4<small>\/5</); assert.match(page("Worth it on sale"), /score words">Worth it on sale</);
+  assert.doesNotMatch(page(""), /class="score/);
 });

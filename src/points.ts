@@ -78,6 +78,8 @@ export interface Point {
   order: number;
   /** Sorted here by the AI and not checked yet. Editing the point, or signing off its section, clears it. */
   ai?: boolean;
+  /** Marked by the reviewer. Claude may write its note, but a new draft never removes it. */
+  mine?: boolean;
 }
 
 export interface PointsFile { version: 1; next: number; points: Point[] }
@@ -122,7 +124,7 @@ export function deletePoint(file: PointsFile, id: string): Point | null {
  * or checked stay, and a new point that repeats one of those is skipped.
  */
 export function applyAiPoints(file: PointsFile, found: readonly { bucket: string; time: number; quote: string; text: string }[]): number {
-  file.points = file.points.filter((p) => !p.ai);
+  file.points = file.points.filter((p) => !p.ai || p.mine);
   let added = 0;
   for (const f of found) {
     if (file.points.some((p) => p.bucket === f.bucket && Math.abs(p.time - f.time) < 3)) continue;

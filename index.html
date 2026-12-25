@@ -34,7 +34,7 @@
         <dt><kbd>1</kbd> to <kbd>4</kbd></dt><dd>Save the last few seconds as a clip</dd>
         <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Set where a clip starts and ends</dd>
         <dt><kbd>C</kbd></dt><dd>Save that clip</dd>
-        <dt><kbd>P</kbd></dt><dd>Add a moment, screenshot or clip</dd>
+        <dt><kbd>P</kbd></dt><dd>Add a moment</dd>
         <dt><kbd>M</kbd></dt><dd>Leave a note for Claude here</dd>
       </dl>
     </div>
@@ -154,7 +154,7 @@
       <div class="ctl">
         <button id="playBtn" class="btn" type="button" aria-label="Play or pause" style="min-width:76px">Play</button>
         <span class="mono"><span id="tNow">0:00</span> / <span id="tTot">0:00</span></span>
-        <button id="pinBtn" class="btn sm" type="button" title="Add a moment, screenshot or clip here (P)">Add to review <kbd>P</kbd></button>
+        <button id="pinBtn" class="btn sm" type="button" title="Add this moment to the review (P)">Add to review <kbd>P</kbd></button>
         <div class="grow"></div>
         <label for="listen" class="lbl" id="listenLbl" hidden>Listen</label>
         <select id="listen" hidden><option value="mixed">Mixed</option><option value="game">Game</option><option value="voice">Voice</option></select>
@@ -219,6 +219,9 @@
           <div id="draftWhy" class="why" hidden></div>
           <div id="draftBanner" class="row" hidden>
             <span id="draftBannerTxt" class="grow"></span><button id="signAll" class="btn sm" type="button">Mark all as checked</button>
+          </div>
+          <div id="picsRow" class="row" hidden>
+            <span id="picsTxt" class="grow muted small" role="status"></span><button id="picsBtn" class="btn sm tonal" type="button">Add pictures</button><button id="clipsBtn" class="btn sm tonal" type="button">Add clips</button>
           </div>
           <div id="secList"></div>
           <label class="sr" for="addSec">Add a section</label><select id="addSec"></select>
@@ -293,6 +296,7 @@
         <div class="field" id="rowRModel"><label for="sRModel">Model</label><input id="sRModel" type="text" autocomplete="off"><span class="muted small">Change this only if the service says the model doesn't exist.</span></div>
         <div class="field"><label for="sRepo">Your GitHub repository for reviews</label><input id="sRepo" type="text" placeholder="you/reviews" autocomplete="off" spellcheck="false"><span class="muted small">Adds an “Upload to GitHub Pages” button under Share it.</span></div>
         <div class="field"><label for="sSite">Your review site, for the itch.io comment</label><input id="sSite" type="url" placeholder="https://you.github.io/reviews" autocomplete="off"></div>
+        <div class="row" id="keptRow" hidden><span class="grow small muted" id="keptTxt"></span><button id="keptClear" class="btn sm" type="button">Remove the copies</button></div>
       </fieldset>
       <fieldset><legend>Transcript</legend>
         <div class="field"><label for="sTProv">Write the transcript with</label><select id="sTProv"></select><span class="muted small" id="tPrice"></span></div>
