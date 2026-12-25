@@ -231,6 +231,14 @@
             <p class="muted small">Slide to give a mark out of 5. The faces go at the end of the page. Anything you don't mark is left out.</p>
             <div id="marks"></div>
           </div>
+          <div id="readCard" hidden>
+            <h3>Read it over</h3>
+            <p class="muted small">Claude reads the finished page and suggests changes. Nothing changes until you say so.</p>
+            <div class="row"><button id="readBtn" class="btn tonal" type="button">Have Claude read it over</button><button id="readStop" class="btn" type="button" hidden>Stop</button><button id="readAll" class="btn" type="button" hidden>Use all</button></div>
+            <div id="readWhy" class="why" hidden></div>
+            <p id="readSay" role="status" hidden></p>
+            <ul id="readList"></ul>
+          </div>
           <div id="exportCard">
             <h3>Share it</h3>
             <div class="field" id="slugRow" hidden><label for="pageSlug">Page address</label><div class="slugrow"><span id="slugBase" class="muted small"></span><input id="pageSlug" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
@@ -306,6 +314,7 @@
         <div class="row" id="keptRow" hidden><span class="grow small muted" id="keptTxt"></span><button id="keptClear" class="btn sm" type="button">Remove the copies</button></div>
       </fieldset>
       <fieldset><legend>Transcript</legend>
+        <div class="field"><label for="sKnown">Words it gets wrong</label><textarea id="sKnown" rows="4" spellcheck="false" placeholder="audiobook = audio bug"></textarea><span class="muted small">One on each line. Words you correct are added here, and every new transcript is checked for them.</span></div>
         <div class="field"><label for="sTProv">Write the transcript with</label><select id="sTProv"></select><span class="muted small" id="tPrice"></span></div>
         <div id="browserBox" class="field">
           <label for="sBModel">Quality</label><select id="sBModel"></select>
@@ -355,7 +364,7 @@
       <div class="row"><h2 id="chatTitle">Hand it to Claude</h2><div class="grow"></div><button id="chatClose" class="btn sm" type="button">Close</button></div>
       <ol class="chat-steps">
         <li>
-          <b>Copy your transcript with the instructions, and open Claude.</b>
+          <b id="chatStep">Copy your transcript with the instructions, and open Claude.</b>
           <div class="row"><button id="chatCopy" class="btn primary" type="button">Copy and open Claude</button><button id="chatCopyOnly" class="btn sm" type="button">Just copy</button></div>
         </li>
         <li><b>Paste it there and send it.</b> <span class="muted">ChatGPT or Gemini work too.</span></li>

@@ -29,6 +29,8 @@ export interface ExegesisInput {
   segments: readonly Seg[];
   markers: readonly Marker[];
   points: readonly Point[];
+  /** Words this reviewer's recordings got wrong before. */
+  known?: readonly Fix[];
 }
 
 const STYLE: Record<Style, string> = {
@@ -77,6 +79,9 @@ export function transcriptLines(segments: readonly Seg[], markers: readonly Mark
 }
 
 /** The full prompt, shrunk to fit `maxChars` by merging transcript lines; `warn` is set if it still had to cut. */
+/** What to look for. A real word in the wrong place is the easiest one to miss. */
+export const MISHEARD = "The transcript was typed by a machine from someone talking over a game, so some words are misheard. Look for names of games, people and places, game terms, and nonsense words. Also look for ordinary words that make no sense at that moment: say the line out loud and think of what sounds the same in a talk about a game. \"There's a audiobook there\" is \"There's an audio bug there\".";
+export const knownText = (known: readonly Fix[] = []): string => (known.length ? `Misheard in this reviewer's recordings before: ${known.slice(0, 40).map((f) => `"${f.heard}" was "${f.meant}"`).join(", ")}.` : "");
 export function exegesisPrompt(input: ExegesisInput, maxChars = 240000): { prompt: string; buckets: string[]; warn: string } {
   const mine = input.points.filter((p) => !p.ai); // the AI's own earlier points are not the reviewer's words
   const buckets = exegesisBuckets(input.mode, mine);
@@ -105,14 +110,16 @@ export function exegesisPrompt(input: ExegesisInput, maxChars = 240000): { promp
     `Total length: about ${words} words across all sections.`,
     "",
     "Reply with ONE JSON object in a single code block and nothing else (no artifact, no file), shaped exactly like:",
-    '{"title": "name of the game", "verdict_line": "one-line verdict", "who_for": "who would like it", "sections": {"<section id>": "<prose; separate paragraphs with a blank line>"}, "points": [{"t": "m:ss", "bucket": "<bucket id>", "quote": "words copied from the transcript", "text": "one-sentence note"}], "chapters": [{"t": "m:ss", "title": "..."}], "clips": [{"start": "m:ss", "end": "m:ss", "title": "short title", "why": "why this moment matters"}], "fixes": [{"heard": "wrong words", "meant": "right words"}], "game_text": ["m:ss-m:ss"]}',
+    '{"title": "name of the game", "verdict_line": "one-line verdict", "who_for": "who would like it", "sections": {"<section id>": "<prose; separate paragraphs with a blank line>"}, "points": [{"t": "m:ss", "bucket": "<bucket id>", "quote": "words copied from the transcript", "text": "one-sentence note"}], "chapters": [{"t": "m:ss", "title": "..."}], "clips": [{"start": "m:ss", "end": "m:ss", "title": "short title", "why": "why this moment matters"}], "fixes": [{"heard": "wrong words", "meant": "right words", "sure": true}], "game_text": ["m:ss-m:ss"]}',
     "Use exactly these section ids:",
     sec,
     "title, verdict_line (up to 12 words) and who_for (up to 10 words) come from what the reviewer said. Leave one empty if they never said it.",
     "points: sort the moments worth keeping into buckets, 10–30 for a full session, spread over the whole recording. A bucket id is one of the section ids above" + (spare.length ? `, or one of: ${spare.map((b) => `"${b}" (${bucketLabel(b).replace(/ \(rapid\)$/, "")})`).join(", ")}. If you use one of those, write a section for it too.` : "."),
     "Copy each quote word for word (up to 25 words) from the line at that time. The note says what the reviewer thought, in their voice. Quote the reviewer's reaction, not the game text they were reading.",
     "game_text: every stretch of the transcript that is the game's words. Each entry is the time of its first line and the time of its last line; use the same time twice for a single line. Leave out lines where the reviewer is reacting, and lines you can't tell. Lines marked (GAME TEXT) or (REVIEWER) were settled by the reviewer: follow them.",
-    "fixes: the transcript was typed by a machine, so some words are misheard. List up to 40 that are clearly wrong and that you can work out from the context: names of games, people and places, game terms, and nonsense words. \"heard\" is copied exactly from one transcript line, long enough that the same words are never right somewhere else. Leave out anything you are unsure of, and leave grammar, swearing and slang alone. Use the right words yourself in the sections and notes.",
+    MISHEARD,
+    "fixes: list up to 40 of them. \"heard\" is copied exactly from one transcript line, long enough that the same words are never right somewhere else. Set \"sure\" to false when it is only your best guess: the reviewer listens and decides. Leave grammar, swearing and slang alone. Do this first, then read every line with the right words in it: a misheard word can hide a problem or a joke that belongs in the review. Use the right words yourself in the sections and notes. If you are not sure, still make a point of that moment.",
+    knownText(input.known),
     "chapters: 3–10 entries, the first at 0:00. clips: 3–8 of your points that are better seen than read. Each clip is 5–60 seconds long, contains the time of its point, and starts at the line before the thing the reviewer reacts to.",
     "",
     `Game: ${input.title.trim() || "(untitled)"}`,
@@ -165,7 +172,7 @@ export function quoteIsGame(p: { time: number; quote: string }, segments: readon
 
 export interface FoundPoint { bucket: string; time: number; quote: string; text: string }
 /** Words the AI thinks were misheard. Nothing changes until the reviewer accepts one. */
-export interface Fix { heard: string; meant: string }
+export interface Fix { heard: string; meant: string; /** Claude's best guess: listen before changing it. */ unsure?: boolean }
 export interface ExegesisResult {
   /** Suggestions for the top of the review; empty when the AI had nothing to go on. */
   head: { title: string; verdict: string; who_for: string };
@@ -209,6 +216,38 @@ export const fixLines = (segments: readonly Seg[], fix: Fix): number[] => {
 /** Put the right words in place, keeping a capital letter that starts the replaced words' sentence. */
 export const fixText = (text: string, fix: Fix): string =>
   text.replace(fixRe(fix.heard), (m, at: number) => (/^\p{Lu}/u.test(m) && /(^|[.!?…]["')\]]*\s+)$/.test(text.slice(0, at)) ? fix.meant.charAt(0).toUpperCase() + fix.meant.slice(1) : fix.meant));
+
+/** Fixes from earlier recordings whose misheard words are in this transcript too. */
+export const knownFixes = (known: readonly Fix[], segments: readonly Seg[]): Fix[] => known.filter((f) => fixLines(segments, f).length).map(({ heard, meant }) => ({ heard, meant }));
+
+/** How alike two bits of text sound, 0 to 1, by their letters. */
+function alike(a: string, b: string): number {
+  const x = a.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""), y = b.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  let row = Array.from({ length: y.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= x.length; i++) { const next = [i]; for (let j = 1; j <= y.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1)); row = next; }
+  return x && y ? 1 - row[y.length] / Math.max(x.length, y.length) : 0;
+}
+/** The reviewer corrected a line by hand: the misheard words and the right ones, or null when they rewrote it. */
+export function handFix(was: string, now: string): Fix | null {
+  const a = was.trim().split(/\s+/), b = now.trim().split(/\s+/);
+  let i = 0, j = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  const strip = (w: string[]) => w.join(" ").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  const heard = strip(a.slice(i, a.length - j)), meant = strip(b.slice(i, b.length - j));
+  if (!heard || !meant || heard.toLowerCase() === meant.toLowerCase() || heard.length < 4 || heard.split(" ").length > 4 || meant.split(" ").length > 4) return null;
+  return alike(heard, meant) >= 0.5 ? { heard, meant } : null;
+}
+/** Newest first, one entry for each misheard bit. */
+export const remember = (known: readonly Fix[], f: Fix): Fix[] => [{ heard: f.heard, meant: f.meant }, ...known.filter((k) => k.heard.toLowerCase() !== f.heard.toLowerCase())].slice(0, 60);
+/** The settings box: one "audiobook = audio bug" on each line. */
+export const knownLines = (known: readonly Fix[]): string => known.map((f) => `${f.heard} = ${f.meant}`).join("\n");
+export const parseKnown = (text: string): Fix[] => text.split("\n").flatMap((l) => { const m = /^\s*(.+?)\s*(?:=|→|->)\s*(.+?)\s*$/.exec(l); return m && m[1] !== m[2] ? [{ heard: m[1], meant: m[2] }] : []; }).slice(0, 60);
+
+const GAME_WORDS = ["audio bug", "visual bug", "soft lock", "frame rate", "hitbox", "playtest", "game jam", "demo day", "pixel art", "game feel", "level design", "save file"];
+/** Words for a transcription service to expect. */
+export const listenFor = (title: string, known: readonly Fix[] = []): string[] =>
+  [...new Set([title.trim(), ...known.map((f) => f.meant), ...GAME_WORDS].map((w) => w.replace(/[^\p{L}\p{N}' -]/gu, " ").replace(/\s+/g, " ").trim()).filter((w) => w && w.length <= 50))].slice(0, 40);
 
 const wordsOf = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
 
@@ -257,7 +296,7 @@ export function parseExegesis(text: string, buckets: readonly string[], duration
   }).sort((a, b) => a.time - b.time);
   const seen = new Set<string>();
   const fixes = (Array.isArray(v.fixes) ? v.fixes : [])
-    .map((f: { heard?: unknown; meant?: unknown }): Fix => ({ heard: String(f?.heard ?? "").trim(), meant: String(f?.meant ?? "").trim() }))
+    .map((f: { heard?: unknown; meant?: unknown; sure?: unknown }): Fix => ({ heard: String(f?.heard ?? "").trim(), meant: String(f?.meant ?? "").trim(), ...(f?.sure === false ? { unsure: true } : {}) }))
     .filter((f) => {
       const k = f.heard.toLowerCase();
       if (!f.heard || !f.meant || f.heard === f.meant || seen.has(k) || !fixLines(segments, f).length) return false;

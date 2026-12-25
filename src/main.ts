@@ -10,17 +10,18 @@ import { applyDraft, emptyReview, fmtStamp, parseReview, renderPage, placeClips,
 import { slugify, chooseSlug, hookLine, itchComment, normalizeSiteBase, renderIndex, reviewUrl, upsertEntry } from "./publish";
 import { clipLimit, DRAG_LIMIT, gitUpload, mediaName, parseRepo, problemOf, repoSite, uploadPage, type Repo } from "./upload";
 import { enqueue, isMediaFile, newSessionId, nextInQueue, parseQueue, searchRows, toRows, type LibraryRow, type Status } from "./library";
-import { clipFileName, fmtBytes, gradientFrom, lengthWarnings, planClip, FALLBACK_GRADIENT, SOCIALS_MAX_LEN, type BgMode } from "./clip";
+import { PAGE_BIG, pickStep, webSize, clipFileName, fmtBytes, gradientFrom, lengthWarnings, planClip, FALLBACK_GRADIENT, SOCIALS_MAX_LEN, type BgMode } from "./clip";
 import { chunkRanges } from "./transcript";
-import { fixLines, fixText, isGameLine, quoteIsGame, exegesisBuckets, exegesisPrompt, parseClock, parseExegesis, reviewMarkdown, type Length, type Seg, type Style, type Fix } from "./exegesis";
+import { fixLines, fixText, groundPoint, handFix, knownFixes, knownLines, listenFor, parseKnown, remember, isGameLine, quoteIsGame, exegesisBuckets, exegesisPrompt, parseClock, parseExegesis, reviewMarkdown, type Length, type Seg, type Style, type Fix } from "./exegesis";
 import {
   BROWSER_MODELS, ROLES, RP, TP, apiErrorText, browserEta, encodeTrack, guessRoles, keepTracks, parseAssembly, parseDeepgram,
   parseEleven, parseOpenAI, parseSubs, parseTranscriptFile, toSRT, transcribeTrack, type ClipAudio, type Role, type TProv,
 } from "./providers";
 import literata from "./fonts/literata.woff2?url";
-import { cutClip, encodeClip, extractAudio, grabFrame, pageCopy, probe, remuxToMp4, sampleColors, type Cancel, type PageCopy, type TrackMeta } from "./media";
+import { cutClip, encodeClip, extractAudio, grabFrame, pageCopy, probe, remuxToMp4, sampleColors, webCopy, webPicture, type Cancel, type PageCopy, type TrackMeta } from "./media";
 import { zip, type ZipEntry } from "./zip";
 import { idb, persistStorage } from "./store";
+import { diffWords, parseRead, readPrompt, textAt, useEdit, type ReadInput, type Suggestion } from "./readover";
 import { CHALLENGES, challengeTile, face, MARKS, mood, parseSignoff, signoffText } from "./signoff";
 import { recordings } from "./files";
 import { clipAround, linkClips, momentPrompt, parseMoment, quoteAt } from "./moments";
@@ -88,6 +89,8 @@ interface Settings {
   localCmd: string;
   audioFmt: "wav" | "ogg";
   site: string;
+  /** Words the transcript got wrong before, with the right ones. */
+  known: Fix[];
   /** "owner/name" of the GitHub repository reviews are uploaded to. */
   repo: string;
 }
@@ -303,7 +306,7 @@ const DEFAULTS: Settings = {
   tProv: ARTIFACT ? "groq" : "browser", tKeys: {}, tModels: {}, tUrl: "", tLang: "", bModel: "Xenova/whisper-base",
   rProv: ARTIFACT ? "account" : "chat", rKeys: {}, rModels: {}, rBases: {},
   style: "dev", length: "standard", presets: [10, 15, 30, 60], clipMode: "lossless", clipAudio: "commentary", socialsBg: "fit",
-  outDir: "~/Videos/Aggy Exegesis", localPreset: "wcpp", localCmd: "", audioFmt: "wav", site: "", repo: String(import.meta.env.VITE_REVIEWS_REPO || ""),
+  outDir: "~/Videos/Aggy Exegesis", localPreset: "wcpp", localCmd: "", audioFmt: "wav", site: "", known: [], repo: String(import.meta.env.VITE_REVIEWS_REPO || ""),
 };
 const fresh = () => ({
   sid: null as string | null, file: null as File | null, name: "", base: "", size: 0, duration: 0, res: "", width: 0, height: 0,
@@ -358,6 +361,7 @@ function mergeSettings(saved: unknown): Settings {
   const rp = RP[d.rProv];
   if (rp.kind !== "account" && !rp.nokey && !rp.keyOptional && !d.rKeys[d.rProv]) d.rProv = DEFAULTS.rProv;
   if (!BROWSER_MODELS.some((m) => m.id === d.bModel)) d.bModel = DEFAULTS.bModel;
+  d.known = (Array.isArray(d.known) ? d.known : []).filter((f) => typeof f?.heard === "string" && typeof f?.meant === "string");
   if (!d.localCmd) d.localCmd = LOCAL.wcpp.cmd;
   return d;
 }
@@ -792,13 +796,17 @@ async function tOpenAIKind(prov: TProv, pc: ChunkBlob) {
   if (!prov.noFmt) form.push(["response_format", "verbose_json"]);
   form.push([prov.gran || "timestamp_granularities[]", "segment"]);
   if (s.tLang) form.push(["language", s.tLang]);
+  if (/whisper/i.test(tModel())) form.push(["prompt", `${listenFor(S.title, s.known).join(", ")}.`]);
   const r = okOrThrow(await http({ url, headers: tKey() ? { Authorization: "Bearer " + tKey() } : {}, form }));
   return parseOpenAI(parseJson(r, prov.short), pc.offset, pc.dur);
 }
 async function tDeepgram(pc: ChunkBlob) {
   let url = `https://api.deepgram.com/v1/listen?model=${encodeURIComponent(tModel() || "nova-3")}&smart_format=true&punctuate=true&utterances=true`;
-  url += S.settings.tLang ? `&language=${encodeURIComponent(S.settings.tLang)}` : "&detect_language=true";
-  const r = okOrThrow(await http({ url, headers: { Authorization: "Token " + tKey() }, body: pc.blob, contentType: "audio/ogg" }));
+  const base = url, lang = S.settings.tLang ? `&language=${encodeURIComponent(S.settings.tLang)}` : "&detect_language=true";
+  if (/^nova-3/.test(tModel() || "nova-3")) url += listenFor(S.title, S.settings.known).map((w) => `&keyterm=${encodeURIComponent(w)}`).join("");
+  const ask = (u: string) => http({ url: u + lang, headers: { Authorization: "Token " + tKey() }, body: pc.blob, contentType: "audio/ogg" });
+  let got = await ask(url); if (got.status === 400 && url !== base) got = await ask(base); // some languages take no word list
+  const r = okOrThrow(got);
   return parseDeepgram(parseJson(r, "Deepgram"), pc.offset, pc.dur);
 }
 async function tAssembly(pc: ChunkBlob) {
@@ -830,7 +838,9 @@ async function tLocalCmd(wavBlob: Blob) {
   try {
     await fs.writeFile(path, new Uint8Array(await wavBlob.arrayBuffer()));
     await fs.mkdir(outdir, { recursive: true });
-    const cmd = expandTpl(S.settings.localCmd || LOCAL.wcpp.cmd).replaceAll("{audio}", path).replaceAll("{outdir}", outdir).replaceAll("{outbase}", `${outdir}/audio`);
+    let tpl = S.settings.localCmd || LOCAL.wcpp.cmd;
+    if (/whisper-cli/.test(tpl) && !/--prompt/.test(tpl)) tpl += ` --prompt "${listenFor(S.title, S.settings.known).map((w) => w.replace(/[^\p{L}\p{N} -]/gu, "")).join(", ")}"`;
+    const cmd = expandTpl(tpl).replaceAll("{audio}", path).replaceAll("{outdir}", outdir).replaceAll("{outbase}", `${outdir}/audio`);
     const r = await d.childProcess!.exec(cmd, { timeout: 4 * 3600 * 1000 });
     if (S.cancel.cancelled) throw new Error("Cancelled");
     if (r.code !== 0) throw new Error(`The Whisper command failed (exit ${r.code}). Is it installed? See Settings for install help.\n` + (r.stderr || r.stdout || "").trim().slice(-600));
@@ -1097,7 +1107,7 @@ function addToPage(c: ClipItem) {
   });
 }
 /** A saved clip as the review page plays it, stored beside the screenshots. The range tells a stale copy from a fresh one. */
-interface StoredClip extends PageCopy { start: number; end: number }
+interface StoredClip extends PageCopy { start: number; end: number; /** The small copy that goes on the web, and the step it was made with. */ web?: { step: number; video: Blob; width: number; height: number } }
 const clipKey = (sid: string, id: string) => `${sid}/clip-${id}`;
 async function keepForPage(sid: string, c: Pick<ClipItem, "id" | "start" | "end">, saved: Blob): Promise<StoredClip> {
   const { start, end } = c, copy: StoredClip = { ...(await pageCopy(saved)), start, end };
@@ -1298,8 +1308,9 @@ async function runTranscribe(): Promise<boolean> {
       await persistNow();
       setProg(base + span, null);
     }
-    S.tr!.complete = true; S.fixes = [];
+    S.tr!.complete = true;
     S.segments = Object.keys(S.tr!.done).sort((a, b) => +a - +b).flatMap((k) => S.tr!.done[+k]).sort((a, b) => a.s - b.s);
+    S.fixes = withKnown([]);
     S.pipe.transcribe = "done";
     setProg(1, S.segments.length ? `Transcribed: ${S.segments.length} lines.` : "Transcribed, but no speech was found. Is the right audio track selected?");
     if (!S.segments.length) toast("No speech found. Pick the track with your voice under Options, then try again.", "error");
@@ -1329,11 +1340,14 @@ async function cancelBusy() {
 }
 
 /* ============================ the exegesis (AI draft) ============================ */
-function draftBlocker(): [string, string?, (() => void)?] | null {
+function draftBlocker() {
+  return !S.segments.length && !S.markers.length && !S.points.points.length ? ["This needs a transcript first."] as [string, string?, (() => void)?] : aiBlocker(openChat);
+}
+/** Why the chosen AI can't be asked now. `paste` is the way that always works. */
+function aiBlocker(paste: () => void): [string, string?, (() => void)?] | null {
   const rp = S.settings.rProv, prov = RP[rp];
-  if (!S.segments.length && !S.markers.length && !S.points.points.length) return ["This needs a transcript first."];
   if (rp === "chat") return null;
-  const byHand = ["Copy and paste instead", openChat] as [string, () => void];
+  const byHand = ["Copy and paste instead", paste] as [string, () => void];
   if (rp === "account") {
     if (!ARTIFACT || !P.sample) return ["Your Claude account only works inside Claude.", ...byHand];
     if (S.sampleDenied) return ["This page isn't allowed to use your Claude account.", ...byHand];
@@ -1346,10 +1360,10 @@ function draftBlocker(): [string, string?, (() => void)?] | null {
   if (!prov.nokey && !prov.keyOptional && !rKey()) return [`Add your ${prov.label.split(" (")[0]} API key in Settings.${rp === "gemini" ? " Gemini has a free tier: get a key at aistudio.google.com/apikey." : ""}`, "Open Settings", openSettings];
   return null;
 }
-async function viaAccount(prompt: string) {
+async function viaAccount(prompt: string, say = (n: number) => setProg(null, `Writing the review… ${n.toLocaleString()} characters so far`), signal = S.abort?.signal) {
   let tier = "default";
   try { const lim = await P.sample!.limits(); if (lim?.modelTiers?.includes("complex")) tier = "complex"; } catch {}
-  const ask = (input: Parameters<ClaudeSample>[0], sofar: number) => P.sample!(input, { signal: S.abort?.signal, modelTier: tier, cache: false, onText: ({ text }) => setProg(null, `Writing the review… ${(sofar + text.length).toLocaleString()} characters so far`) });
+  const ask = (input: Parameters<ClaudeSample>[0], sofar: number) => P.sample!(input, { signal, modelTier: tier, cache: false, onText: ({ text }) => say(sofar + text.length) });
   let r = await ask(prompt, 0), all = r.text;
   // A long stream can need a longer answer than Claude gives in one go. Ask for the rest, at most twice.
   for (let n = 0; r.truncated && n < 2; n++) {
@@ -1373,7 +1387,7 @@ async function viaApi(prompt: string) {
   if (!c) throw new Error("The AI sent back an empty answer. Try again, or try another model.");
   return typeof c === "string" ? c : (c as { text?: string }[]).map((x) => x.text || "").join("");
 }
-const fillInput = () => ({ title: S.title, mode: S.mode, style: S.settings.style, length: S.settings.length, notes: S.notes, who_for: S.rv.who_for, segments: S.segments, markers: S.markers, points: S.points.points });
+const fillInput = () => ({ title: S.title, mode: S.mode, style: S.settings.style, length: S.settings.length, notes: S.notes, who_for: S.rv.who_for, segments: S.segments, markers: S.markers, points: S.points.points, known: S.settings.known });
 /** Put an AI's answer into the project: sections, points in their buckets, clips, chapters and misheard words. */
 function applyFill(raw: string) {
   const res = parseExegesis(raw, exegesisBuckets(S.mode, S.points.points), S.duration || Infinity, S.segments, bucketsFor(S.mode).map((b) => b.id));
@@ -1392,7 +1406,7 @@ function applyFill(raw: string) {
     for (const c of res.clips) if (!S.clips.some((k) => Math.abs(k.start - c.start) < 3)) S.clips.push({ id: rid(), start: c.start, end: c.end, title: c.title, why: c.why, status: "suggested", ai: true, target: "orig" });
   }
   if (res.game) { const own = new Set(res.game); S.segments.forEach((g, i) => { if (own.has(i)) g.game = true; else delete g.game; }); }
-  S.fixes = res.fixes;
+  S.fixes = withKnown(res.fixes);
   link(true);
   S.pipe.draft = "done"; setProg(1, "Your review is filled in."); setTab("R");
   const msg = `Wrote ${filled.length} sections from ${sorted} ${sorted === 1 ? "moment" : "moments"}.${kept.length ? ` Kept ${kept.length} you edited.` : ""}`;
@@ -1404,8 +1418,16 @@ function applyFill(raw: string) {
 }
 
 /* ---- the no-key way: copy the request into any AI chat, paste the answer back ---- */
-function openChat() {
-  const { warn } = exegesisPrompt(fillInput());
+/** What the paste window is for: filling the review, or the last read. */
+const CHATS = {
+  fill: { copy: "Copy your transcript with the instructions, and open Claude.", done: "Fill my review", prompt: () => exegesisPrompt(fillInput()).prompt, take: (t: string) => applyFill(t) },
+  read: { copy: "Copy your review with the instructions, and open Claude.", done: "Show the suggestions", prompt: () => readPrompt(readInput()), take: (t: string) => applyRead(t) },
+};
+let chatFor: keyof typeof CHATS = "fill";
+const openChat = () => showChat("fill");
+function showChat(kind: keyof typeof CHATS) {
+  chatFor = kind; $("chatStep").textContent = CHATS[kind].copy; $("chatFill").textContent = CHATS[kind].done;
+  const warn = kind === "fill" ? exegesisPrompt(fillInput()).warn : "";
   $("chatWarn").hidden = !warn; $("chatWarn").textContent = warn;
   $("chatErr").hidden = true;
   $("chat").hidden = false; $("chatCopy").focus();
@@ -1413,16 +1435,16 @@ function openChat() {
 const closeChat = () => { $("chat").hidden = true; };
 function chatFill(quiet: boolean) {
   const box = $("chatIn") as HTMLTextAreaElement;
-  try { applyFill(box.value); } catch (e) {
+  try { CHATS[chatFor].take(box.value); } catch (e) {
     if (quiet && box.value.trim().length < 40) return;
     $("chatErr").hidden = false;
-    $("chatErr").textContent = /JSON|sections/.test(errText(e)) ? "That isn't the whole answer. Copy all of it, from the first { to the last }, and paste it again." : errText(e);
+    $("chatErr").textContent = /JSON|sections|list of sugg/.test(errText(e)) ? "That isn't the whole answer. Copy all of it, from the first { to the last }, and paste it again." : errText(e);
     return;
   }
   box.value = ""; $btn("chatFill").disabled = true; $("chatErr").hidden = true; closeChat();
 }
-$("chatCopy").addEventListener("click", async () => { await copyText(exegesisPrompt(fillInput()).prompt); window.open("https://claude.ai/new", "_blank", "noopener"); });
-$("chatCopyOnly").addEventListener("click", () => copyText(exegesisPrompt(fillInput()).prompt));
+$("chatCopy").addEventListener("click", async () => { await copyText(CHATS[chatFor].prompt()); window.open("https://claude.ai/new", "_blank", "noopener"); });
+$("chatCopyOnly").addEventListener("click", () => copyText(CHATS[chatFor].prompt()));
 $("chatIn").addEventListener("input", (e) => { $btn("chatFill").disabled = !(e.target as HTMLTextAreaElement).value.trim(); $("chatErr").hidden = true; });
 $("chatIn").addEventListener("paste", () => setTimeout(() => chatFill(true), 0));
 $("chatFill").addEventListener("click", () => chatFill(false));
@@ -1431,20 +1453,46 @@ $("chatKeys").addEventListener("click", () => { closeChat(); openSettings(); $("
 $("chat").addEventListener("pointerdown", (e) => { if (e.target === $("chat")) closeChat(); });
 
 /* ---- misheard words ---- */
-function applyFixes(list: readonly Fix[]) {
-  const segs = S.segments.map((g) => g.t), quotes = S.points.points.map((p) => [p, p.quote] as const), was = S.fixes;
+/** Claude's fixes, and the ones made before that this transcript needs too. */
+const withKnown = (fixes: readonly Fix[]): Fix[] => [...fixes, ...knownFixes(S.settings.known, S.segments).filter((k) => !fixes.some((f) => f.heard.toLowerCase() === k.heard.toLowerCase()))];
+/** Put the right words in the transcript and everywhere in the review. Returns how to take it back. */
+function fixWords(list: readonly Fix[]): () => void {
+  const segs = S.segments, lines = segs.map((g) => g.t), points = S.points.points.map((p) => [p, p.quote, p.text] as const), secs = Object.entries(S.rv.sections).map(([, s]) => [s, s.prose] as const);
+  const head = [S.rv.verdict, S.rv.who_for], clips = [...S.clips, ...S.chapters].map((c) => [c, c.title] as const), was = S.fixes, known = S.settings.known, sid = S.sid;
   for (const f of list) {
-    for (const i of fixLines(S.segments, f)) S.segments[i].t = fixText(S.segments[i].t, f);
-    for (const p of S.points.points) p.quote = fixText(p.quote, f);
+    for (const i of fixLines(segs, f)) segs[i].t = fixText(segs[i].t, f);
+    for (const [p] of points) { p.quote = fixText(p.quote, f); p.text = fixText(p.text, f); }
+    for (const [s] of secs) s.prose = fixText(s.prose, f);
+    for (const [c] of clips) c.title = fixText(c.title, f);
+    S.rv.verdict = fixText(S.rv.verdict, f); S.rv.who_for = fixText(S.rv.who_for, f);
+    S.settings.known = remember(S.settings.known, f);
   }
-  S.fixes = S.fixes.filter((f) => !list.includes(f));
-  changed("segments", "points");
-  const sameSegs = S.segments;
-  undoToast(list.length === 1 ? `Changed "${list[0].heard}" to "${list[0].meant}".` : `Fixed ${list.length} misheard words.`, () => {
-    if (S.segments !== sameSegs) return;
-    segs.forEach((t, i) => (S.segments[i].t = t)); for (const [p, q] of quotes) p.quote = q;
-    S.fixes = was; changed("segments", "points");
-  });
+  S.fixes = S.fixes.filter((f) => !list.some((x) => x.heard === f.heard)); saveSettings();
+  changed("segments", "points", "review", "clips", "markers");
+  return () => {
+    if (S.sid !== sid || S.segments !== segs) return;
+    lines.forEach((t, i) => (segs[i].t = t)); for (const [p, q, t] of points) { p.quote = q; p.text = t; } for (const [s, t] of secs) s.prose = t; for (const [c, t] of clips) c.title = t;
+    [S.rv.verdict, S.rv.who_for] = head; S.fixes = was; S.settings.known = known; saveSettings();
+    changed("segments", "points", "review", "clips", "markers");
+  };
+}
+function applyFixes(list: readonly Fix[]) {
+  const back = fixWords(list);
+  undoToast(list.length === 1 ? `Changed "${list[0].heard}" to "${list[0].meant}" everywhere.` : `Fixed ${list.length} misheard words.`, back);
+}
+/** A word corrected by hand is remembered, and offered for the other places it appears. */
+function learnFrom(was: string, now: string) {
+  const f = handFix(was, now); if (!f) return;
+  S.settings.known = remember(S.settings.known, f); saveSettings();
+  const re = (t: string) => fixText(t, f) !== t;
+  const n = fixLines(S.segments, f).length + S.points.points.filter((p) => re(p.quote) || re(p.text)).length + Object.values(S.rv.sections).filter((s) => re(s.prose)).length;
+  if (n) toast(`"${f.heard}" is in ${n} more ${n === 1 ? "place" : "places"}.`, undefined, { label: `Change ${n === 1 ? "it" : "them"} too`, fn: () => applyFixes([f]) });
+}
+/** Play the few seconds around a line. */
+function listen(t: number) {
+  if (!needFile("listen to it")) return;
+  const g = S.segments.find((x) => x.s === t);
+  seek(Math.max(0, t - 1)); video.play().catch(() => {}); S.previewEnd = (g?.e ?? t + 3) + 1;
 }
 function renderFixes() {
   const box = $("fixBox"), live = S.fixes.map((f, i) => ({ f, i, at: fixLines(S.segments, f) })).filter((x) => x.at.length);
@@ -1452,17 +1500,17 @@ function renderFixes() {
   if (!live.length) return;
   box.append(
     el("div", { class: "row" }, el("b", { text: live.length === 1 ? "1 word may be misheard" : `${live.length} words may be misheard` }), el("div", { class: "grow" }),
-      el("button", { class: "btn sm primary", type: "button", "data-fix": "all", text: "Fix all" })),
+      el("button", { class: "btn sm primary", type: "button", "data-fix": "all", text: live.some((x) => x.f.unsure) ? "Fix the sure ones" : "Fix all", hidden: live.every((x) => x.f.unsure) })),
     el("div", { class: "fix-list" }, live.map(({ f, i, at }) => el("div", { class: "fix" },
       el("button", { class: "tc", type: "button", "data-seek": S.segments[at[0]].s, title: S.segments[at[0]].t, text: fmt(S.segments[at[0]].s) }),
-      el("span", { class: "fix-words" }, el("s", { text: f.heard }), " → ", el("b", { text: f.meant }), at.length > 1 ? el("span", { class: "muted small", text: ` ${at.length} places` }) : null),
+      el("span", { class: "fix-words" }, el("s", { text: f.heard }), " → ", el("b", { text: f.meant }), f.unsure ? el("span", { class: "muted small", text: " Not sure. Listen first." }) : null, at.length > 1 ? el("span", { class: "muted small", text: ` ${at.length} places` }) : null),
       el("button", { class: "btn sm", type: "button", "data-fix": i, text: "Fix", "aria-label": `Change ${f.heard} to ${f.meant}` }),
       el("button", { class: "btn sm", type: "button", "data-leave": i, text: "Leave", "aria-label": `Leave ${f.heard} as it is` })))));
 }
 $("fixBox").addEventListener("click", (e) => {
   const b = (e.target as Element).closest<HTMLElement>("button"); if (!b) return;
-  if (b.dataset.seek) seek(+b.dataset.seek);
-  else if (b.dataset.fix === "all") applyFixes(S.fixes.filter((f) => fixLines(S.segments, f).length));
+  if (b.dataset.seek) listen(+b.dataset.seek);
+  else if (b.dataset.fix === "all") applyFixes(S.fixes.filter((f) => !f.unsure && fixLines(S.segments, f).length));
   else if (b.dataset.fix) applyFixes([S.fixes[+b.dataset.fix]]);
   else if (b.dataset.leave) { S.fixes = S.fixes.filter((_, i) => i !== +b.dataset.leave!); changed("segments"); }
 });
@@ -1480,7 +1528,7 @@ async function runDraft() {
   setProg(null, "Reading your commentary…");
   try {
     let max = 240000;
-    if (rp === "account") { try { max = Math.floor(((await P.sample!.limits()).maxPromptBytes || max) * 0.9); } catch {} }
+    max = await askLimit(max);
     const { prompt, warn } = exegesisPrompt(fillInput(), max);
     if (warn) toast(warn, "error");
     const raw = rp === "account" ? await viaAccount(prompt) : await viaApi(prompt);
@@ -1783,7 +1831,7 @@ $("segList").addEventListener("focusout", (e) => {
   const segEl = tx.closest<HTMLElement>(".seg"); if (!segEl) return;
   const g = S.segments[+(segEl.dataset.i || 0)]; if (!g) return;
   const v = (tx.textContent || "").replace(/\s+/g, " ").trim();
-  if (v && v !== g.t) { g.t = v; changed(); } else tx.textContent = g.t;
+  if (v && v !== g.t) { const was = g.t; g.t = v; changed(); learnFrom(was, v); } else tx.textContent = g.t;
 });
 $("trSearch").addEventListener("input", renderTranscript);
 $("gameHide").addEventListener("click", () => { hideGame = !hideGame; renderTranscript(); });
@@ -1798,7 +1846,7 @@ async function importTranscript(f: File) {
   try {
     const segs = parseTranscriptFile(await f.text(), f.name, S.duration);
     if (!segs.length) throw new Error("no text found in that file");
-    S.segments = segs; S.tr = null; S.fixes = [];
+    S.segments = segs; S.tr = null; S.fixes = withKnown([]);
     if (!S.duration) S.duration = segs[segs.length - 1].e; S.pipe.transcribe = "done"; S.status = `Imported ${segs.length} lines.`;
     changed("segments"); renderFileInfo(); setTab("T");
     // Copy and paste costs nothing, so go straight to it. A paid service waits for a press.
@@ -2164,8 +2212,8 @@ function renderReviewButtons() {
   $("upPages").hidden = !repo; $("dlHtml").classList.toggle("primary", !repo);
   if (upFor !== S.sid) $("upInfo").hidden = true;
   why($("exportWhy"), xb);
-  const nSaved = S.clips.filter(inPage).length;
-  $("exportClips").textContent = nSaved ? `${nSaved === 1 ? "1 clip plays" : `${nSaved} clips play`} inside the page.` : S.clips.length ? "Add a clip to a moment and it plays inside the page." : "";
+  const load = pageLoad(record()), nSaved = load.n, bytes = load.pictures + webSize(load.seconds, pickStep(load.seconds, load.pictures));
+  $("exportClips").textContent = nSaved ? `${nSaved === 1 ? "1 clip plays" : `${nSaved} clips play`} inside the page. It will be about ${Math.max(1, Math.round(bytes / 1e6))} MB or less.${bytes > PAGE_BIG ? ` That's slow on a phone: the clips run ${fmt(load.seconds)} in total, so shorten some or take one out.` : ""}` : S.clips.length ? "Add a clip to a moment and it plays inside the page." : "";
   const rp = RP[S.settings.rProv];
   $("draftInfo").textContent = rp.kind === "chat" ? "Free, no API key" : `With ${rp.label.split(" (")[0]}`;
 }
@@ -2176,7 +2224,7 @@ function renderReview() {
   $("scoreField").hidden = S.mode === "rapid";
   $("headCheck").hidden = !S.rv.ai_head;
   $("signCard").hidden = !Object.keys(S.rv.sections).length && !S.points.points.length;
-  renderCover(); renderSignoff(); renderSlug();
+  renderCover(); renderSignoff(); renderRead(); renderSlug();
   const list = $("secList"), active = document.activeElement;
   const buckets = [...reviewBuckets(), ...[...opened].filter((b) => !reviewBuckets().includes(b))];
   renderAddSec(buckets);
@@ -2266,6 +2314,132 @@ $("marks").addEventListener("input", (e) => {
   S.rv.signoff = parseSignoff({ ...S.rv.signoff, [id]: t.value }); if (!Object.keys(S.rv.signoff).length) delete S.rv.signoff;
   drawMark(id); schedulePersist();
 });
+
+/* ---- the last read: Claude suggests, the reviewer decides ---- */
+interface Read { say: string; list: Suggestion[]; used: number }
+const reads = new Map<string, Read>();
+let reading: { sid: string; stop: AbortController } | null = null;
+const readInput = (): ReadInput => ({
+  title: S.title, mode: S.mode, review: S.rv, points: S.points.points, buckets: reviewBuckets(), segments: S.segments, known: S.settings.known, canTrim: !!S.file && !audioOnly(),
+  clips: S.clips.filter(inPage).map((c) => ({ id: c.id, point: c.point, start: c.start, end: c.end })),
+});
+function applyRead(raw: string) {
+  const got = parseRead(raw, readInput());
+  reads.set(S.sid!, { say: got.say, list: got.list, used: 0 }); renderRead();
+  setTab("R"); $("readCard").scrollIntoView({ block: "start" });
+}
+async function askLimit(max = 240000) {
+  if (S.settings.rProv === "account") try { max = Math.floor(((await P.sample!.limits()).maxPromptBytes || max) * 0.9); } catch { /* the usual size */ }
+  return max;
+}
+async function readOver() {
+  const sid = S.sid!; if (reading?.sid === sid) return;
+  reading?.stop.abort();
+  if (S.settings.rProv === "chat") return showChat("read");
+  const stop = new AbortController(), job = reading = { sid, stop }; renderRead();
+  try {
+    const prompt = readPrompt(readInput(), await askLimit()), raw = S.settings.rProv === "account" ? await viaAccount(prompt, () => {}, stop.signal) : await viaApi(prompt);
+    if (reading !== job || S.sid !== sid) return;
+    applyRead(raw);
+  } catch (e) {
+    if (reading !== job || isCancel(e)) return;
+    toast((e as { code?: unknown })?.code === "rate_limited" ? "You've hit your Claude usage limit for now. Try again later." : "Claude couldn't read it over: " + errText(e), "error");
+  } finally { if (reading === job) reading = null; renderRead(); }
+}
+/** Write a suggestion's words into the review. The "check this" marks stay as they were. */
+function setText(where: string, v: string) {
+  const [kind, id] = where.split(/:(.*)/s);
+  if (where === "verdict" || where === "who_for") S.rv[where] = v;
+  else if (kind === "section") { if (v) S.rv.sections[id] = { prose: v, draft: S.rv.sections[id]?.draft ?? false, edited: true }; else delete S.rv.sections[id]; }
+  else updatePoint(S.points, id, kind === "note" ? { text: v } : { quote: v });
+}
+const recut = (c: ClipItem, start: number, end: number) => { Object.assign(c, { start, end }); if (c.status === "saved" || c.status === "error") c.status = c.ai ? "suggested" : "ready"; dropClipEl(c.id); c.page = true; addToPage(c); };
+/** Do one suggestion. Returns how to take it back, or null when it doesn't fit any more. */
+async function useSuggestion(s: Suggestion): Promise<(() => void) | null> {
+  if (s.kind === "text") {
+    const was = textAt(s.where, S.rv, S.points.points), now = was === null ? null : useEdit(was, s.find, s.to);
+    if (was === null || now === null) return null;
+    setText(s.where, now);
+    return () => { if ((textAt(s.where, S.rv, S.points.points) ?? "") === now) setText(s.where, was); };
+  }
+  if (s.kind === "trim") {
+    const c = S.clips.find((x) => x.id === s.clip); if (!c || !S.file) return null;
+    const { start, end } = c; recut(c, s.start, s.end);
+    return () => { if (S.clips.includes(c)) recut(c, start, end); };
+  }
+  if (s.kind === "tip") return null;
+  if (s.kind === "fix") return fixLines(S.segments, s).length ? fixWords([s]) : null;
+  if (s.kind === "add") {
+    // The words may have been corrected a moment ago.
+    const quote = S.segments.some((g) => g.s === s.time) ? groundPoint(s.time, s.quote, S.segments, 1)?.quote ?? s.quote : s.quote;
+    const p = newPoint(S.points, { bucket: s.bucket, time: s.time, quote, text: s.text, screenshot: null, shot_time: null }); p.mine = true; tried = "";
+    void addPictures(true);
+    return () => void deletePoint(S.points, p.id);
+  }
+  const p = S.points.points.find((x) => x.id === s.point); if (!p) return null;
+  if (s.kind === "move") { const was = p.bucket; updatePoint(S.points, p.id, { bucket: s.to }); return () => updatePoint(S.points, p.id, { bucket: was }); }
+  if (s.kind === "drop") {
+    // The picture stays stored until the review is opened again, so taking this back is complete.
+    const c = clipOf(p); deletePoint(S.points, p.id); if (c) S.clips = S.clips.filter((x) => x !== c);
+    return () => { S.points.points.push(p); if (c) S.clips.push(c); };
+  }
+  const b = p.screenshot && await idb.get<Blob>("shots", `${S.sid}/${p.screenshot}`); if (!b || S.rv.cover) return null;
+  await setCover(b, p.id); const name = S.rv.cover;
+  return () => { if (S.rv.cover === name) { delete S.rv.cover; delete S.rv.cover_from; } };
+}
+async function useSuggestions(list: readonly Suggestion[]) {
+  const sid = S.sid!, r = reads.get(sid); if (!r) return;
+  const back: (() => void)[] = [], done: Suggestion[] = [], was = [...r.list];
+  for (const s of list) { const undo = await useSuggestion(s); if (undo) { back.push(undo); done.push(s); } }
+  if (S.sid !== sid) return;
+  r.list = r.list.filter((s) => !list.includes(s)); r.used += done.length;
+  changed("review", "points", "clips");
+  if (!done.length) { toast("That text has changed since, so the suggestion no longer fits."); return; }
+  undoToast(done.length === 1 ? "Changed." : `Made ${done.length} changes.`, () => {
+    if (S.sid !== sid) return;
+    back.reverse().forEach((f) => f()); r.list = was; r.used -= done.length; changed("review", "points", "clips");
+  });
+}
+function suggestionEl(s: Suggestion) {
+  const point = "point" in s ? s.point : s.kind === "text" && /^(note|quote):/.test(s.where) ? s.where.slice(s.where.indexOf(":") + 1) : s.kind === "trim" ? S.clips.find((c) => c.id === s.clip)?.point : undefined;
+  const p = S.points.points.find((x) => x.id === point), home = p ? plainLabel(p.bucket) : "";
+  const line = s.kind === "fix" ? S.segments[fixLines(S.segments, s)[0]] : undefined, at = s.kind === "add" ? s.time : line?.s;
+  const place = s.kind === "tip" ? "For you to decide" : s.kind === "fix" ? "Misheard" : s.kind === "add" ? `Left out of ${plainLabel(s.bucket)}` : s.kind !== "text" ? home || "Clip" : s.where === "verdict" ? "Verdict line" : s.where === "who_for" ? "Who it's for" : s.where.startsWith("section:") ? plainLabel(s.where.slice(8)) : `${home}, ${s.where.startsWith("quote:") ? "your words" : clipOf(p!) ? "under the clip" : p!.screenshot ? "under the picture" : "moment"}`;
+  const about = p ? `“${(p.text || p.quote || fmt(p.time)).slice(0, 90)}”` : "";
+  const change = s.kind === "text" ? [s.find, s.to] : line && s.kind === "fix" ? [line.t, fixText(line.t, s)] : null;
+  const body = change ? el("p", { class: "diff" }, diffWords(change[0], change[1]).map((d) => (d.op === "same" ? d.text : el(d.op === "del" ? "del" : "ins", { text: d.text }))))
+    : s.kind === "tip" || s.kind === "text" || s.kind === "fix" ? null
+      : s.kind === "add" ? el("p", { class: "diff" }, el("ins", { text: s.text }), el("q", { text: s.quote }))
+      : el("p", { text: s.kind === "move" ? `Move ${about} to ${plainLabel(s.to)}.` : s.kind === "drop" ? `Take ${about} off the page.` : s.kind === "cover" ? `Use the picture of ${about} at the top of the page.` : (() => { const c = S.clips.find((x) => x.id === s.clip)!; return `Cut the clip from ${Math.round(c.end - c.start)} to ${Math.round(s.end - s.start)} seconds: ${fmt(s.start)} to ${fmt(s.end)}.`; })() });
+  const pic = p?.screenshot && (s.kind === "drop" || s.kind === "cover" || s.kind === "move") ? el("img", { alt: "" }) as HTMLImageElement : null;
+  if (pic) void shotUrl(p!.screenshot!).then((u) => { if (u) pic.src = u; });
+  const next = (e: Event) => { const li = (e.currentTarget as HTMLElement).closest("li"), i = [...$("readList").children].indexOf(li!); setTimeout(() => { const f = $("readList").children[Math.min(i, $("readList").children.length - 1)]?.querySelector<HTMLElement>("button") ?? $("readBtn"); f.focus({ preventScroll: true }); }, 60); };
+  const btn = (text: string, cls: string, fn: () => void) => el("button", { class: `btn sm ${cls}`, type: "button", text, onclick: (e: Event) => { next(e); fn(); } });
+  const skip = () => { const r = reads.get(S.sid!); if (r) r.list = r.list.filter((x) => x !== s); renderRead(); };
+  return el("li", { class: s.kind }, el("div", { class: "place", text: place }), pic, body, s.why ? el("p", { class: s.kind === "tip" ? "" : "muted small", text: s.why }) : null,
+    el("div", { class: "row" }, s.kind === "tip" ? btn("Done", "", skip) : [btn(s.kind === "add" ? "Add it" : "Use it", "tonal", () => void useSuggestions([s])), btn("Skip", "", skip)],
+      s.kind === "tip" ? null : at !== undefined ? (S.file ? el("button", { class: "btn sm", type: "button", text: `Listen at ${fmt(at)}`, onclick: () => listen(at) }) : null) : el("button", { class: "btn sm", type: "button", text: "Show me", onclick: () => {
+        if (p) return showMoment(p.id);
+        const t = s.kind === "text" && s.where.startsWith("section:") ? $("sec-" + s.where.slice(8)) : $(s.kind === "text" && s.where === "who_for" ? "whoFor" : "verdict");
+        t.scrollIntoView({ block: "center" }); t.focus({ preventScroll: true });
+      } })));
+}
+function renderRead() {
+  const card = $("readCard"), sid = S.sid!, busy = reading?.sid === sid, chat = S.settings.rProv === "chat", block = aiBlocker(() => showChat("read"));
+  card.hidden = !Object.values(S.rv.sections).some((s) => s.prose.trim()); if (card.hidden) return;
+  const r = reads.get(sid);
+  // Words that changed since, a moment that is gone, a picture already at the top: those suggestions are over.
+  if (r) r.list = r.list.filter((s) => (s.kind === "text" ? !!textAt(s.where, S.rv, S.points.points)?.includes(s.find) : s.kind === "trim" ? S.clips.some((c) => c.id === s.clip && inPage(c) && c.end - c.start > s.end - s.start) : s.kind === "tip" ? true : s.kind === "fix" ? fixLines(S.segments, s).length > 0 : s.kind === "add" ? !S.points.points.some((p) => Math.abs(p.time - s.time) < 4) : S.points.points.some((p) => p.id === s.point && !(s.kind === "move" && p.bucket === s.to)) && !(s.kind === "cover" && S.rv.cover)));
+  $btn("readBtn").disabled = busy || !!block; $("readBtn").textContent = busy ? "Reading your page…" : r ? "Read it again" : chat ? "Read it over with Claude" : "Have Claude read it over";
+  $("readStop").hidden = !busy; why($("readWhy"), block?.[0], block?.[1], block?.[2]);
+  const real = r?.list.filter((s) => s.kind !== "tip") ?? [];
+  $("readAll").hidden = busy || real.length < 2; $("readAll").textContent = `Use all ${real.length}`;
+  $("readSay").hidden = !r && !busy; $("readSay").textContent = busy || !r ? "This takes a minute or so. You can keep working." : [r.say, r.list.length ? "" : r.used ? "That's everything." : "No changes suggested."].filter(Boolean).join(" ");
+  $("readList").replaceChildren(...(busy ? [el("li", { class: "wait" }, skeleton(3))] : (r?.list ?? []).map(suggestionEl)));
+}
+$("readBtn").addEventListener("click", () => void readOver());
+$("readStop").addEventListener("click", () => { reading?.stop.abort(); reading = null; renderRead(); });
+$("readAll").addEventListener("click", () => void useSuggestions((reads.get(S.sid!)?.list ?? []).filter((s) => s.kind !== "tip")));
 
 /* ---- the page's address ---- */
 function renderSlug() {
@@ -2379,9 +2553,20 @@ function pageFor(rec: SessionRecord, shotUrlFn: (name: string) => string | null,
   return renderPage({ title: rec.title, event: rec.event, mode: rec.mode === "rapid" ? "rapid" : "full", review: parseReview(JSON.stringify(rec.review)), points: (rec.points || emptyPoints()).points, shotUrl: shotUrlFn, clips, font, slug: rec.review.slug, saved: new Date().toISOString(), fromGame: (p) => quoteIsGame(p, rec.segments || []), date: rec.date || new Date().toISOString() });
 }
 /** Every saved clip of a review, ready for its page. `url` says where each file will be. */
-async function pageClips(rec: SessionRecord, url: (b: Blob, name: string) => string | Promise<string>, max = Infinity) {
+/** What is on the page: its clips in seconds, and roughly what its pictures weigh. */
+function pageLoad(rec: SessionRecord) {
+  const clips = (rec.clips || []).filter(inPage), shown = new Set(clips.map((c) => c.point));
+  const pics = clips.length + (rec.review?.cover ? 2 : 0) + (rec.points?.points || []).filter((p) => p.screenshot && !shown.has(p.id)).length;
+  return { n: clips.length, seconds: clips.reduce((s, c) => s + c.end - c.start, 0), pictures: pics * 110_000 };
+}
+/** `small` = make the web copies. Without it (the preview) the copies that exist are used. */
+async function pageClips(rec: SessionRecord, url: (b: Blob, name: string) => string | Promise<string>, max = Infinity, small = true) {
   const clips: PageClip[] = []; let missing = 0;
-  for (const c of [...(rec.clips || [])].filter(inPage).sort((a, b) => a.start - b.start)) {
+  const all = [...(rec.clips || [])].filter(inPage).sort((a, b) => a.start - b.start), load = pageLoad(rec);
+  let had = -1;
+  for (const c of all) { const w = (await idb.get<StoredClip>("shots", clipKey(rec.id, c.id)))?.web; if (w) { had = w.step; break; } }
+  const step = pickStep(load.seconds, load.pictures, had);
+  for (const [i, c] of all.entries()) {
     let got = await idb.get<StoredClip>("shots", clipKey(rec.id, c.id));
     if (got && (got.start !== c.start || got.end !== c.end)) got = undefined;
     // Saved before the app kept copies, or on another computer: cut it again if the recording is open.
@@ -2392,18 +2577,27 @@ async function pageClips(rec: SessionRecord, url: (b: Blob, name: string) => str
       } catch { /* counted below */ }
     }
     if (!got) { missing++; continue; }
+    if (small && got.web?.step !== step) {
+      const say = (p: number) => { if (exportBtn) $btn(exportBtn).textContent = `Making clip ${i + 1} of ${all.length} smaller… ${Math.round(p * 100)}%`; };
+      say(0);
+      const web = (await webCopy(got.video, step, say)) ?? { video: got.video, width: got.width, height: got.height };
+      got = { ...got, web: { step, ...web } };
+      await idb.put("shots", clipKey(rec.id, c.id), got); // kept, so the next upload is quick and sends nothing twice
+    }
+    if (got.web) got = { ...got, ...got.web };
     if (got.video.size > max) { const { video, width, height } = await pageCopy(got.video, max); got = { ...got, video, width, height }; }
     const n = clips.length + 1, p = rec.points?.points.find((x) => x.id === c.point);
     clips.push({ start: c.start, end: c.end, title: c.title || p?.text || "", bucket: p?.bucket ?? c.bucket, point: p?.id, width: got.width, height: got.height,
-      src: await url(got.video, `clip-${n}.${got.video.type.includes("webm") ? "webm" : "mp4"}`), poster: got.poster && await url(got.poster, `clip-${n}.jpg`) });
+      src: await url(got.video, `clip-${n}.${got.video.type.includes("webm") ? "webm" : "mp4"}`), poster: got.poster && await url(await webPicture(got.poster), `clip-${n}.jpg`) });
   }
   return { clips, missing };
 }
 /** Run an export or the preview, one at a time. Clips still being saved finish first. */
 let exporting = false;
+let exportBtn = "";
 async function withClips(btn: string, fn: () => Promise<number>) {
   if (exporting) return;
-  exporting = true;
+  exporting = true; exportBtn = btn;
   const b = $btn(btn), was = b.textContent;
   const slow = setTimeout(() => { b.textContent = "Getting it ready…"; }, 400);
   try {
@@ -2411,13 +2605,13 @@ async function withClips(btn: string, fn: () => Promise<number>) {
     const missing = await fn();
     if (missing) toast(`${missing === 1 ? "1 clip isn't" : `${missing} clips aren't`} in the page. Pick the recording, then try again.`, "error", S.file ? null : { label: "Pick the recording", fn: pickVideo });
   } catch (e) { toast("Couldn't make the page: " + errText(e), "error"); }
-  finally { clearTimeout(slow); b.textContent = was; exporting = false; }
+  finally { clearTimeout(slow); b.textContent = was; exporting = false; exportBtn = ""; }
 }
 /** Every picture of a review: its moments' and the one at the top. */
 const shotNames = (rec: SessionRecord) => [rec.review?.cover, ...(rec.points?.points || []).map((p) => p.screenshot)].filter((n): n is string => !!n);
 async function shotsDataUrls(rec: SessionRecord) {
   const map = new Map<string, string>();
-  for (const n of shotNames(rec)) { const b = await idb.get<Blob>("shots", `${rec.id}/${n}`); if (b) map.set(n, await blobToDataUrl(b)); }
+  for (const n of shotNames(rec)) { const b = await idb.get<Blob>("shots", `${rec.id}/${n}`); if (b) map.set(n, await blobToDataUrl(await webPicture(b, n === rec.review?.cover))); }
   return map;
 }
 /** A session's review as Markdown (sections in page order, field notes under each). */
@@ -2446,7 +2640,7 @@ function closePreview() {
 }
 $("pvBtn").addEventListener("click", () => withClips("pvBtn", async () => {
   const rec = record(), shots = await shotsDataUrls(rec);
-  const { clips, missing } = await pageClips(rec, (b) => { const u = URL.createObjectURL(b); pvUrls.push(u); return u; });
+  const { clips, missing } = await pageClips(rec, (b) => { const u = URL.createObjectURL(b); pvUrls.push(u); return u; }, Infinity, false);
   $<HTMLIFrameElement>("pvFrame").srcdoc = pageFor(rec, (n) => shots.get(n) || null, clips, await pageFont())
     .replace("<head>", '<head><base href="about:srcdoc">'); // keeps "Jump to a section" inside the preview
   $("preview").hidden = false; $("pvClose").focus();
@@ -2475,12 +2669,15 @@ $("dlZip").addEventListener("click", () => {
       const sl = rec.review.slug;
       const got = await pageClips(rec, async (b, name) => { files.push({ name: `${sl}/clips/${name}`, data: new Uint8Array(await b.arrayBuffer()) }); return `clips/${name}`; });
       if (rec.id === S.sid) missing = got.missing;
-      files.push({ name: `${sl}/index.html`, data: pageFor(rec, (n) => `shots/${n}`, got.clips, font) });
-      files.push({ name: `${sl}/review.md`, data: mdFor(rec, (n) => `shots/${n}`) });
+      const names = new Map<string, string>(), shot = (n: string) => names.get(n) ?? null;
       for (const n of shotNames(rec)) {
         const b = await idb.get<Blob>("shots", `${rec.id}/${n}`);
-        if (b) files.push({ name: `${sl}/shots/${n}`, data: new Uint8Array(await b.arrayBuffer()) });
+        if (!b) continue;
+        const pic = await webPicture(b, n === rec.review?.cover), name = pic.type === "image/webp" ? n.replace(/\.\w+$/, ".webp") : n;
+        names.set(n, `shots/${name}`); files.push({ name: `${sl}/shots/${name}`, data: new Uint8Array(await pic.arrayBuffer()) });
       }
+      files.push({ name: `${sl}/index.html`, data: pageFor(rec, shot, got.clips, font) });
+      files.push({ name: `${sl}/review.md`, data: mdFor(rec, shot) });
       entries = upsertEntry(entries, { slug: sl, session_id: rec.id, title: rec.title || "Untitled", date: rec.date || "", mode: rec.mode === "rapid" ? "rapid" : "full" });
     }
     files.unshift({ name: "index.html", data: renderIndex(entries, font) });
@@ -2510,7 +2707,7 @@ async function pageFiles() {
   const rec = record(), slug = S.rv.slug, files = new Map<string, Blob>(), shots = new Map<string, string>();
   const put = async (kind: "clip" | "picture" | "font", b: Blob) => { const path = `${slug}/${await mediaName(kind, b)}`; files.set(path, b); return path; };
   const { clips, missing } = await pageClips(rec, (b, name) => put(name.endsWith(".jpg") ? "picture" : "clip", b));
-  for (const n of shotNames(rec)) { const b = await idb.get<Blob>("shots", `${rec.id}/${n}`); if (b) shots.set(n, await put("picture", b)); }
+  for (const n of shotNames(rec)) { const b = await idb.get<Blob>("shots", `${rec.id}/${n}`); if (b) shots.set(n, await put("picture", await webPicture(b, n === rec.review?.cover))); }
   const face = await pageFont(), font = face && await put("font", new Blob([Uint8Array.from(atob(face.slice(face.indexOf(",") + 1)), (c) => c.charCodeAt(0))], { type: "font/woff2" }));
   const html = pageFor(rec, (n) => shots.get(n) || null, clips, font);
   for (const path of files.keys()) if (!html.includes(`"${path}"`)) files.delete(path); // a picture whose moment shows a clip
@@ -2890,7 +3087,7 @@ function renderSettingsFields() {
   $("rowRModel").hidden = rp.kind === "account" || rp.kind === "chat";
   $in("sRModel").value = s.rModels[s.rProv] || rp.model || "";
   $in("sRModel").placeholder = rp.model || "";
-  $sel("sStyle").value = s.style; $sel("sLength").value = s.length; $sel("sClipMode").value = s.clipMode; $sel("sBg").value = s.socialsBg; $in("sOutDir").value = s.outDir; $in("sSite").value = s.site; $in("sRepo").value = s.repo;
+  $sel("sStyle").value = s.style; $sel("sLength").value = s.length; $sel("sClipMode").value = s.clipMode; $sel("sBg").value = s.socialsBg; $in("sOutDir").value = s.outDir; ($("sKnown") as HTMLTextAreaElement).value = knownLines(s.known); $in("sSite").value = s.site; $in("sRepo").value = s.repo;
   s.presets.forEach((n, i) => ($in("sP" + i).value = String(n)));
   $("wipeRow").hidden = !Object.values(s.tKeys).some(Boolean) && !Object.values(s.rKeys).some(Boolean);
   const saveFs = $("saveWeb").closest("fieldset");
@@ -2938,6 +3135,7 @@ bind("sLength", (v) => (S.settings.length = v as Length), "change");
 bind("sClipMode", (v) => { S.settings.clipMode = v as "lossless" | "accurate"; renderClipbar(); }, "change");
 bind("sBg", (v) => (S.settings.socialsBg = v as BgMode), "change");
 bind("sSite", (v) => (S.settings.site = v.trim()));
+bind("sKnown", (v) => (S.settings.known = parseKnown(v)));
 bind("sRepo", (v) => { S.settings.repo = v.trim(); renderReviewButtons(); });
 bind("sOutDir", (v) => { S.settings.outDir = v.trim() || DEFAULTS.outDir; renderClipbar(); });
 for (let i = 0; i < 4; i++) bind("sP" + i, (v) => { const n = Math.round(+v); if (n >= 1 && n <= 600) { S.settings.presets[i] = n; renderClipbar(); } });

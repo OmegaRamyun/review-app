@@ -5,7 +5,7 @@ import {
   ALL_FORMATS, BlobSource, BufferTarget, CanvasSink, Conversion, Input, Mp4OutputFormat, OggOutputFormat, Output, Quality,
   WavOutputFormat, WebMOutputFormat, canEncodeAudio, canEncodeVideo, type VideoSample,
 } from "mediabunny";
-import { AUDIO_KBPS, FPS, MAX_RETRIES, PAGE_CLIP_MAX, layout, outlineColor, pageJob, retryKbps, type ClipJob } from "./clip";
+import { webJob, webSize, AUDIO_KBPS, FPS, MAX_RETRIES, PAGE_CLIP_MAX, layout, outlineColor, pageJob, retryKbps, type ClipJob } from "./clip";
 
 export interface TrackMeta { n: number; name: string | null; codec: string | null; ch: number; lang: string }
 export interface Probe { duration: number; width: number; height: number; tracks: TrackMeta[] }
@@ -210,7 +210,7 @@ export async function encodeClip(
     throw new Error(`This browser can't encode ${codecLabel} video at ${tw}×${th}. Try Chrome or Edge on Windows/macOS, or use "Original (lossless)".`);
   const wantAudio = job.audio && audioTrack !== null;
   const audioCodec = job.ext === "webm" ? "opus" : "aac";
-  if (wantAudio && !(await canEncodeAudio(audioCodec, { numberOfChannels: 2, sampleRate: 48000, bitrate: AUDIO_KBPS * 1000 })))
+  if (wantAudio && !(await canEncodeAudio(audioCodec, { numberOfChannels: 2, sampleRate: 48000, bitrate: (job.audioKbps ?? AUDIO_KBPS) * 1000 })))
     throw new Error("This browser can't encode the sound. Try Chrome or Edge on Windows/macOS.");
 
   const canvas = new OffscreenCanvas(tw, th);
@@ -253,7 +253,7 @@ export async function encodeClip(
           process, processedWidth: tw, processedHeight: th,
         },
         audio: (t) => wantAudio && t.number === audioTrack
-          ? { codec: audioCodec as "aac" | "opus", numberOfChannels: 2, quality: new Quality({ bitrate: AUDIO_KBPS * 1000, bitrateMode: "constant" }) }
+          ? { codec: audioCodec as "aac" | "opus", numberOfChannels: 2, quality: new Quality({ bitrate: (job.audioKbps ?? AUDIO_KBPS) * 1000, bitrateMode: "constant" }) }
           : { discard: true },
       });
       await runConv(conv, undefined, onProgress ? (p) => onProgress(p, attempt) : undefined);
@@ -270,6 +270,35 @@ export async function encodeClip(
 
 /** A clip as the review page plays it. */
 export interface PageCopy { video: Blob; poster: Blob | null; width: number; height: number }
+
+/** The clip as the web page carries it: small, at the step the whole page uses. Null = it can't or needn't be smaller. */
+export async function webCopy(saved: Blob, step: number, onProgress?: (p: number) => void): Promise<{ video: Blob; width: number; height: number } | null> {
+  const input = openInput(saved);
+  let width = 0, height = 0, duration = 0, sound = false;
+  try {
+    const v = await input.getPrimaryVideoTrack(); if (!v) return null;
+    [width, height, duration] = await Promise.all([v.getDisplayWidth(), v.getDisplayHeight(), input.computeDuration()]);
+    sound = !!(await input.getPrimaryAudioTrack());
+  } finally { input.dispose(); }
+  if (saved.size <= webSize(duration, step) * 1.15) return null;
+  for (const c of ["avc", "vp9"] as const) {
+    try {
+      const job = webJob(duration, width, height, c, step);
+      const r = await encodeClip(saved, job, { start: 0, end: duration }, { width, height }, sound ? 1 : null, ["#000000", "#000000"], onProgress);
+      return r.bytes.byteLength < saved.size ? { video: new Blob([r.bytes], { type: c === "avc" ? "video/mp4" : "video/webm" }), width: job.width, height: job.height } : null;
+    } catch { /* the next format, or the clip as it is */ }
+  }
+  return null;
+}
+/** A picture for the web page, about half the size. `share` keeps it a JPEG, which every chat app can show with a link. */
+export async function webPicture(b: Blob, share = false): Promise<Blob> {
+  try {
+    const bmp = await createImageBitmap(b), k = Math.min(1, (share ? 1600 : 1280) / bmp.width), c = new OffscreenCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
+    c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+    const type = share ? "image/jpeg" : "image/webp", out = await c.convertToBlob({ type, quality: 0.78 });
+    return out.type === type && out.size < b.size * 0.9 ? out : b;
+  } catch { return b; }
+}
 
 /**
  * Turn a saved clip into one that suits a web page: used as it is when it is small and every

@@ -109,6 +109,8 @@ export interface ClipJob {
   /** AAC 128k stereo game audio, or muted. */
   audio: boolean;
   keyFrameInterval?: number;
+  /** Unset = AUDIO_KBPS. */
+  audioKbps?: number;
   mode: BgMode;
 }
 
@@ -147,6 +149,30 @@ export function pageJob(duration: number, srcW: number, srcH: number, codec: "av
   return {
     id: "page", label: "Page", file: "page", ext: codec === "avc" ? "mp4" : "webm", codec, width, height, kbps, minKbps,
     cap: max < PAGE_CLIP_MAX ? max : PAGE_CLIP_MAX * 1.2, constantBitrate: codec === "avc", audio: true, mode: "fit",
+  };
+}
+
+/** A whole review page, with its clips and pictures, should stay around this. */
+export const PAGE_TARGET = 15e6;
+/** From here on the page is slow on a phone, and the app says so. */
+export const PAGE_BIG = 20e6;
+export const WEB_AUDIO_KBPS = 96;
+/** How good the clips on a page are, best first. All clips of a page use the same step. Text in a game stays sharp on the last one. */
+export const WEB_STEPS: readonly { kbps: number; side: number }[] = [{ kbps: 1200, side: 1280 }, { kbps: 800, side: 1280 }, { kbps: 600, side: 960 }, { kbps: 450, side: 960 }];
+export const webSize = (seconds: number, step: number): number => seconds * (WEB_STEPS[step].kbps + WEB_AUDIO_KBPS) * 125;
+/**
+ * The best step at which `seconds` of clips fit on the page beside its pictures. `had` is the step the clips
+ * were made with before: it stays while it still about fits, so a small change doesn't make every clip again.
+ */
+export function pickStep(seconds: number, pictures: number, had = -1): number {
+  const best = WEB_STEPS.findIndex((_, i) => pictures + webSize(seconds, i) <= PAGE_TARGET), step = best < 0 ? WEB_STEPS.length - 1 : best;
+  return WEB_STEPS[had] && Math.abs(had - step) <= 1 && pictures + webSize(seconds, had) <= PAGE_TARGET * 1.1 ? had : step;
+}
+export function webJob(duration: number, srcW: number, srcH: number, codec: "avc" | "vp9", step: number): ClipJob {
+  const { kbps, side } = WEB_STEPS[step], k = Math.min(1, side / Math.max(srcW, srcH));
+  return {
+    id: "web", label: "Web", file: "web", ext: codec === "avc" ? "mp4" : "webm", codec, width: even(srcW * k), height: even(srcH * k), kbps, minKbps: Math.round(kbps * 0.6),
+    cap: Math.round(webSize(duration, step) * 1.2 + 60_000), constantBitrate: false, audio: true, audioKbps: WEB_AUDIO_KBPS, keyFrameInterval: 4, mode: "fit",
   };
 }
 

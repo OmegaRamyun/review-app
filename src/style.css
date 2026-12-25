@@ -355,3 +355,14 @@ body[data-busy=transcribe] #goBtn,body[data-busy=draft] #fillBtn,body[data-busy=
 .mark input{width:100%;min-height:32px;margin:0;accent-color:#ff6fae}.mark select{width:100%;min-width:0;padding-inline:8px;font-size:var(--text-sm)}
 .slugrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.slugrow input{flex:1 1 200px}
 @media (max-width:620px){#marks{grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 12px}.mark[data-m=challenge]{grid-column:span 2}.mark[data-m=challenge] .tile{width:calc(50% - 6px)}.mark input{min-height:44px}}
+
+#readCard{display:grid;gap:10px;margin-bottom:24px;padding-top:24px;border-top:1px solid var(--outline-variant)}#readCard[hidden]{display:none}
+#readCard h3{font:600 1.5rem/1.2 var(--font-read);letter-spacing:-.02em}#readCard p{margin:0}
+#readSay{font:1.0625rem/1.5 var(--font-read)}
+#readList{list-style:none;margin:0;padding:0;display:grid}#readList:empty{display:none}
+#readList li{display:grid;gap:8px;padding:16px 0;border-top:1px solid var(--outline-variant)}#readList li.wait{border:0}
+#readList .place{font-weight:600;font-size:var(--text-sm)}#readList img{width:160px;aspect-ratio:16/9;object-fit:cover;border-radius:8px}
+#readList .diff{font:1.0625rem/1.6 var(--font-read);overflow-wrap:anywhere;white-space:pre-wrap}
+#readList del{color:var(--on-surface-variant);text-decoration-color:var(--error);text-decoration-thickness:2px}
+#readList ins{background:var(--primary-container);color:var(--on-primary-container);text-decoration:none;border-radius:4px;padding:1px 3px;margin-inline:2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+#readList .diff q{display:block;margin-top:4px;font-size:var(--text-sm);font-style:italic;color:var(--on-surface-variant)}

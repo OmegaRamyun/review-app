@@ -142,3 +142,19 @@ test("the request explains reading aloud, and the shared text labels a game quot
   const md = X.reviewMarkdown("G", "", "", "", [{ label: "Story", prose: "", notes: [{ time: 1, text: "Funny", quote: "Boo.", shot: null, game: true }] }]);
   assert.match(md, /Funny — from the game: \*"Boo\."\*/);
 });
+
+test("misheard words: guesses are marked, corrections are learned", () => {
+  const segs = [{ s: 1, e: 2, t: "There's a audiobook there." }, { s: 3, e: 4, t: "Okay." }];
+  const r = X.parseExegesis(JSON.stringify({ sections: { camera: "x" }, fixes: [{ heard: "audiobook", meant: "audio bug", sure: false }, { heard: "Okay", meant: "OK", sure: true }] }), ["camera"], 60, segs);
+  assert.deepEqual(r.fixes, [{ heard: "audiobook", meant: "audio bug", unsure: true }, { heard: "Okay", meant: "OK" }]);
+  assert.deepEqual(X.handFix("There's a audiobook there.", "There's a audio bug there."), { heard: "audiobook", meant: "audio bug" });
+  assert.deepEqual(X.handFix("I love McGay, honestly.", "I love make game, honestly."), null); // too different to be sure it was misheard
+  assert.deepEqual(X.handFix("It's Marra again!", "It's Mara again!"), { heard: "Marra", meant: "Mara" });
+  for (const [a, b] of [["Same words.", "Same words!"], ["The art is great", "The music was honestly not for me"], ["the dog", "the Dog"], ["One line", "One line and more"]]) assert.equal(X.handFix(a, b), null, a);
+  const known = X.remember(X.remember([], { heard: "audiobook", meant: "x" }), { heard: "Audiobook", meant: "audio bug", unsure: true });
+  assert.deepEqual(known, [{ heard: "Audiobook", meant: "audio bug" }]); assert.deepEqual(X.knownFixes(known, segs), known); assert.deepEqual(X.knownFixes(known, [segs[1]]), []);
+  assert.deepEqual(X.parseKnown(X.knownLines(known) + "\n\nnonsense\na -> b"), [...known, { heard: "a", meant: "b" }]);
+  const w = X.listenFor('Just "Like" $(rm) Game', known); assert.equal(w[0], "Just Like rm Game"); assert.equal(w.filter((x) => x === "audio bug").length, 1);
+  const p = X.exegesisPrompt({ title: "", mode: "full", style: "dev", length: "short", notes: "", who_for: "", segments: segs, markers: [], points: [], known }).prompt;
+  assert.match(p, /"Audiobook" was "audio bug"/); assert.match(p, /"sure" to false/);
+});
