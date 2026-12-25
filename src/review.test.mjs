@@ -109,6 +109,21 @@ test("moments fold away under written text and show when there is none", () => {
   assert.doesNotMatch(sec("good"), /moment/);
 });
 
+test("a moment sits under its own screenshot, else under the clip that shows it", () => {
+  const pts = emptyPoints();
+  const add = (time, text, quote, screenshot = null) => newPoint(pts, { bucket: "controls", quote, time, text, screenshot, shot_time: null });
+  add(20, "Floaty jump", "it <floats>", "a.jpg"); add(50, "Late dash", "too late"); add(52, "Coyote time", "nice"); add(300, "Rebinding", "good menu"); add(400, "", "wow", "b.jpg");
+  const review = R.emptyReview();
+  review.sections.controls = { prose: "Mostly good.", draft: false };
+  const clip = { start: 48, end: 55, title: "Late dash", bucket: "controls", src: "c.mp4", poster: null, width: 1280, height: 720 };
+  const html = R.renderPage({ title: "T", mode: "full", review, points: pts.points, shotUrl: (n) => n, clips: [clip], date: "", fromGame: (p) => p.quote === "nice" });
+  assert.match(html, /src="a\.jpg"[^>]*><figcaption>Floaty jump<q>it &lt;floats&gt;<\/q><\/figcaption>/);
+  assert.match(html, /<\/video><figcaption>Late dash<q>too late<\/q><span>Coyote time<q>nice<\/q> \(from the game\)<\/span><\/figcaption>/);
+  assert.match(html, /src="b\.jpg"[^>]*><figcaption><q>wow<\/q><\/figcaption>/);
+  assert.match(html, /<summary>1 moment from the recording<\/summary>[\s\S]*<li>Rebinding <q>good menu<\/q><\/li>/);
+  assert.equal(html.match(/<q>/g).length, 5, "nothing is said twice");
+});
+
 test("saved clips play in the section that talks about them", () => {
   const pts = emptyPoints();
   newPoint(pts, { bucket: "controls", quote: "", time: 100, text: "Jump", screenshot: null, shot_time: null });

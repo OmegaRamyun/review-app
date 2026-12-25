@@ -264,6 +264,8 @@ figure{margin:1.75rem 0;scroll-margin-top:1rem}
 video,img{display:block;width:100%;height:auto;max-height:80vh;border-radius:12px;object-fit:contain}
 video{background:#000}
 figcaption{font-size:1rem;line-height:1.5;color:var(--soft);margin-top:.6rem}
+figcaption span{display:block;margin-top:.6rem}
+figcaption q{display:block;font-size:.9375rem;font-style:italic;margin-top:.2rem}
 details{margin:1.25rem 0;font-size:1.0625rem}
 summary{cursor:pointer;color:var(--accent);padding:.6rem 0;width:fit-content}
 summary:focus-visible,a:focus-visible,video:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:4px}
@@ -295,9 +297,16 @@ export function renderPage(input: PageInput): string {
   const clips = [...(input.clips ?? [])].sort((a, b) => a.start - b.start);
   const home = placeClips(clips, buckets, input.points, review);
 
-  const clipFigure = (i: number) => {
+  const said = (p: Point) => (p.quote.trim() ? `<q>${esc(p.quote.trim())}</q>${input.fromGame?.(p) ? " (from the game)" : ""}` : "");
+  /** What goes under a picture or clip: its caption, then the words said at that moment in smaller text. */
+  const caption = (title: string, moments: readonly Point[]) => {
+    const own = moments.filter((p) => !p.text.trim() || p.text.trim() === title), more = moments.filter((p) => !own.includes(p));
+    const html = esc(title) + own.map(said).join("") + more.map((p) => `<span>${esc(p.text.trim())}${said(p)}</span>`).join("");
+    return html ? `<figcaption>${html}</figcaption>` : "";
+  };
+  const clipFigure = (i: number, moments: readonly Point[] = []) => {
     const c = clips[i];
-    return `<figure id="clip-${i + 1}"><video controls playsinline preload="metadata" width="${c.width}" height="${c.height}"${c.poster ? ` poster="${esc(c.poster)}"` : ""} src="${esc(c.src)}"${c.title.trim() ? ` aria-label="${esc(c.title.trim())}"` : ""}>Your browser can't play this clip.</video>${c.title.trim() ? `<figcaption>${esc(c.title.trim())}</figcaption>` : ""}</figure>`;
+    return `<figure id="clip-${i + 1}"><video controls playsinline preload="metadata" width="${c.width}" height="${c.height}"${c.poster ? ` poster="${esc(c.poster)}"` : ""} src="${esc(c.src)}"${c.title.trim() ? ` aria-label="${esc(c.title.trim())}"` : ""}>Your browser can't play this clip.</video>${caption(c.title.trim(), moments)}</figure>`;
   };
   // Readers don't have the recording, so a bare time means nothing to them. Link the ones a clip elsewhere on the page shows.
   const prose = (b: string, text: string) => text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).map((p) => {
@@ -315,15 +324,21 @@ export function renderPage(input: PageInput): string {
     const pts = pointsIn(input.points, b);
     const shots = pts.map((p) => {
       const url = p.screenshot ? input.shotUrl(p.screenshot) : null;
-      return url ? `<figure><img src="${esc(url)}" alt="${esc(p.text.trim() || `Screenshot of ${title}`)}" loading="lazy">${p.text.trim() ? `<figcaption>${esc(p.text.trim())}</figcaption>` : ""}</figure>` : "";
+      return url ? `<figure><img src="${esc(url)}" alt="${esc(p.text.trim() || `Screenshot of ${title}`)}" loading="lazy">${caption(p.text.trim(), [p])}</figure>` : "";
     }).filter(Boolean);
-    // A screenshot already carries its note as the caption.
-    const items = pts.filter((p) => (p.text.trim() && !(p.screenshot && input.shotUrl(p.screenshot))) || p.quote.trim()).map((p) =>
-      `<li>${esc(p.text.trim())}${p.quote.trim() ? ` <q>${esc(p.quote.trim())}</q>${input.fromGame?.(p) ? " (from the game)" : ""}` : ""}</li>`);
+    // A moment goes under its own screenshot, else under the clip that shows it. Only the rest need a list.
+    const here = clips.map((_, i) => i).filter((i) => home[i] === b), under = new Map<number, Point[]>(here.map((i) => [i, []]));
+    const rest = pts.filter((p) => {
+      if (!(p.text.trim() || p.quote.trim()) || (p.screenshot && input.shotUrl(p.screenshot))) return false;
+      const i = here.find((n) => gap(clips[n], p.time) === 0);
+      if (i !== undefined) under.get(i)!.push(p);
+      return i === undefined;
+    });
+    const items = rest.map((p) => `<li>${esc(p.text.trim())} ${said(p)}</li>`);
     const list = items.length ? `<ul class="moments">\n${items.join("\n")}\n</ul>` : "";
     // Written sections keep their moments folded away. A section with no writing shows them.
     const moments = !list ? "" : text ? `<details><summary>${items.length} moment${items.length === 1 ? "" : "s"} from the recording</summary>${list}</details>` : list;
-    const media = clips.map((_, i) => (home[i] === b ? clipFigure(i) : "")).filter(Boolean);
+    const media = here.map((i) => clipFigure(i, under.get(i)));
     const unchecked = drafts.includes(b);
     return `<section id="${esc(b)}"${INTRO.includes(b) ? ` aria-label="${esc(pageHeading(b))}"` : ""}>
 ${[INTRO.includes(b) ? "" : `<h2>${esc(pageHeading(b))}</h2>`, text && unchecked ? `<div class="unchecked">${text}</div>` : text, ...media, ...shots, moments].filter(Boolean).join("\n")}
