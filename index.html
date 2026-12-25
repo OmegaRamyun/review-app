@@ -41,11 +41,11 @@
   <div id="notice" class="notice" hidden><span id="noticeTxt"></span><button id="noticeBtn" class="btn sm" type="button" hidden></button></div>
 
   <section id="empty">
-    <div id="drop" tabindex="0" role="button" aria-label="Choose a video or drop it here">
+    <div id="drop" tabindex="0" role="button" aria-label="Choose a recording or drop it here">
       <span class="hero-mark hero-mark-tl" aria-hidden="true">+</span><span class="hero-mark hero-mark-tr" aria-hidden="true">✦</span><span class="hero-mark hero-mark-bl" aria-hidden="true">·</span><span class="hero-mark hero-mark-br" aria-hidden="true">+</span>
       <h1>Offer thy playthrough, anon.</h1>
-      <p>Thy OBS recording, MKV or MP4. Choose it, or lay it upon this window.</p>
-      <p><button id="pickBtn" class="btn primary big" type="button">Choose video</button></p>
+      <p>Thy OBS recording, a stream VOD, or only its audio. Choose it, or lay it upon this window.</p>
+      <p><button id="pickBtn" class="btn primary big" type="button">Choose file</button></p>
       <p class="muted small">Your video never leaves your computer. Drop several at once to queue them for demo day.</p>
     </div>
     <ol class="stepstrip">
@@ -85,13 +85,17 @@
       <div class="card fileinfo">
         <span class="name" id="fName"></span>
         <span class="muted mono" id="fMeta"></span>
-        <button id="changeBtn" class="btn sm" type="button">Open another video</button>
+        <button id="changeBtn" class="btn sm" type="button">Open another file</button>
       </div>
       <div id="remuxBanner" class="banner" hidden>
         <b>This video won't play in the browser as-is.</b>
         <span class="muted">Press the button to make a playable copy. It keeps full quality (no re-encode), but holds the whole file in memory, so very large recordings may be slow or fail. Transcribing and clips still work without it.</span>
         <span class="muted">To avoid this next time: OBS → Settings → Advanced → Recording → tick "Automatically remux to MP4".</span>
         <div class="row"><button id="remuxBtn" class="btn primary" type="button">Make it playable (lossless)</button><span id="remuxPct" class="mono muted"></span></div>
+      </div>
+      <div id="audioNote" class="card row" hidden>
+        <span class="grow">Audio only. You can transcribe, pin points and draft the review. Clips and screenshots need the video.</span>
+        <button id="addVideoBtn" class="btn sm" type="button">Add the video</button>
       </div>
       <div class="vwrap"><video id="video" playsinline preload="metadata"></video></div>
       <div id="markerBar" class="card" hidden>
@@ -114,7 +118,7 @@
       <div class="legend"><span>Ticks: transcript</span><span>Dots: points</span><span>Pins: markers</span><span>Filled: saved clips</span><span>Outlined: suggested clips</span></div>
       <div class="card">
         <div class="clipbar" id="clipbar"></div>
-        <div class="row" style="margin-top:6px"><span class="lbl" id="audLbl">Clip audio</span>
+        <div class="row" id="audioSegRow" style="margin-top:6px"><span class="lbl" id="audLbl">Clip audio</span>
           <div class="seg3" role="group" aria-labelledby="audLbl" id="audioSeg">
             <button type="button" id="aud-clean" data-m="clean" aria-pressed="false">Clean (game audio only)</button>
             <button type="button" id="aud-commentary" data-m="commentary" aria-pressed="false">With commentary</button>
@@ -156,7 +160,7 @@
         <div class="row" style="margin-top:8px">
           <button id="goBtn" class="btn primary big" type="button">Transcribe</button>
           <button id="cancelBtn" class="btn warnbtn" type="button" hidden>Cancel</button>
-          <button id="trImport2" class="btn" type="button">…or import subtitles (.srt / .vtt / .txt)</button>
+          <button id="trImport2" class="btn" type="button">…or import a transcript (.srt, .vtt, .txt, Deepgram .json)</button>
         </div>
         <div id="whyNot" class="why" hidden></div>
         <div class="bar"><div id="barFill"></div></div>
@@ -180,7 +184,7 @@
           <button id="trImport" class="btn sm" type="button">Import</button>
           <button id="trSrt" class="btn sm" type="button">Export SRT</button>
           <button id="trCopy" class="btn sm" type="button">Copy text</button>
-          <input id="trFile" type="file" accept=".srt,.vtt,.txt,text/plain" hidden>
+          <input id="trFile" type="file" accept=".srt,.vtt,.txt,.json,text/plain,application/json" hidden>
         </div>
         <div class="row small"><label for="pinTo" class="lbl">Pin lines to</label><select id="pinTo" style="width:auto;flex:1 1 160px"></select></div>
         <div id="segList" class="scroller"></div>
@@ -286,7 +290,8 @@
         </div>
         <div class="field" id="rowTUrl"><label for="sTUrl">Endpoint URL (OpenAI-compatible transcription)</label><input id="sTUrl" type="url" placeholder="https://…/v1/audio/transcriptions" autocomplete="off"></div>
         <div class="field" id="rowTKey"><label for="sTKey">API key <a id="tKeyLink" target="_blank" rel="noopener" hidden>Get a key</a></label>
-          <div class="row" style="flex-wrap:nowrap"><input id="sTKey" type="password" autocomplete="off" spellcheck="false"><button id="sTKeyShow" class="btn sm" type="button" aria-pressed="false">Show</button></div></div>
+          <div class="row" style="flex-wrap:nowrap"><input id="sTKey" type="password" autocomplete="off" spellcheck="false"><button id="sTKeyShow" class="btn sm" type="button" aria-pressed="false">Show</button></div>
+          <div class="muted small" id="tKeyHint" hidden>Deepgram calls this the key's “Secret”. It shows it once, when you create the key. If transcribing fails here, run the file on Deepgram's site and import the .json it gives you.</div></div>
         <div class="grid2">
           <div class="field" id="rowTModel"><label for="sTModel">Model</label><input id="sTModel" type="text" autocomplete="off"></div>
           <div class="field"><label for="sTLang">Language (blank = auto, e.g. en)</label><input id="sTLang" type="text" autocomplete="off"></div>
@@ -355,7 +360,7 @@
     </div>
   </div>
   <div id="toasts" aria-live="polite"></div>
-  <input id="fileIn" type="file" accept="video/*,.mkv,.mp4,.mov,.flv,.webm" multiple hidden>
+  <input id="fileIn" type="file" accept="video/*,audio/*,.mkv,.mp4,.mov,.flv,.webm,.ts,.m4a,.aac,.mp3,.opus,.ogg,.wav,.flac" multiple hidden>
 </div>
 <script type="module" src="/src/main.ts"></script>
 </body>

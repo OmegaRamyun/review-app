@@ -8,7 +8,7 @@ import "./style.css";
 import { BUCKET_GROUPS, RAPID_BUCKETS, bucketLabel, bucketsFor, deletePoint, emptyPoints, filterPoints, newPoint, parsePoints, shotName, updatePoint, type Mode, type PointsFile } from "./points";
 import { applyDraft, emptyReview, fmtStamp, parseReview, renderPage, sectionBuckets, unreviewedDrafts, type ReviewFile } from "./review";
 import { chooseSlug, hookLine, itchComment, normalizeSiteBase, renderIndex, reviewUrl, upsertEntry } from "./publish";
-import { enqueue, fmtDate, newSessionId, nextInQueue, parseQueue, searchRows, toRows, type LibraryRow, type Status } from "./library";
+import { enqueue, fmtDate, isMediaFile, newSessionId, nextInQueue, parseQueue, searchRows, toRows, type LibraryRow, type Status } from "./library";
 import { clipFileName, fmtBytes, gradientFrom, lengthWarnings, planClip, FALLBACK_GRADIENT, SOCIALS_MAX_LEN, type BgMode } from "./clip";
 import { chunkRanges } from "./transcript";
 import { exegesisBuckets, exegesisPrompt, parseExegesis, reviewMarkdown, type Length, type Seg, type Style } from "./exegesis";
@@ -821,13 +821,21 @@ async function addRecordings(files: File[]) {
 async function loadFile(file: File, sid?: string) {
   if (!file) return;
   const id = sid || (await findSessionFor(file)) || (await createSession(file));
+  let addingVideo = false;
   if (sid) {
     const rec = await idb.get<SessionRecord>("sessions", sid);
-    if (rec && rec.fileName && (rec.fileName !== file.name || rec.size !== file.size))
+    addingVideo = !!rec && !!rec.tracks?.length && !rec.width && (rec.fileName !== file.name || rec.size !== file.size);
+    if (!addingVideo && rec && rec.fileName && (rec.fileName !== file.name || rec.size !== file.size))
       toast(`Heads up: this session was made from "${rec.fileName}", but you picked "${file.name}". Using it anyway.`);
   }
   fileCache.set(id, file);
   await openSession(id, file);
+  // The video now stands in for the audio file, so the session is found by the video next time.
+  if (addingVideo && S.sid === id && S.file === file && !audioOnly()) {
+    S.name = file.name; S.size = file.size; S.base = file.name.replace(/\.[^.]+$/, "");
+    await persistNow(); await allSessions(); renderAll();
+    toast("Video added. Your transcript and points are kept. If the times look off, this video starts at a different moment than the audio.", "ok");
+  }
 }
 /** Switch to a session. With no file, its transcript/points/review still open; video features ask for the recording. */
 async function openSession(id: string, file?: File | null) {
@@ -868,6 +876,7 @@ async function openSession(id: string, file?: File | null) {
       S.tracks = pr.tracks;
       if (!sameTracks || !Object.keys(S.roles).length) { S.roles = guessRoles(S.tracks); S.trackManual = false; }
       if (!S.trackManual || !S.tracks.some((t) => t.n === S.audioTrack)) S.audioTrack = transcribeTrack(S.tracks, S.roles);
+      if (audioOnly() && !video.error) $("remuxBanner").hidden = true;
     } catch (e) { if (seq !== openSeq) return; toast("Couldn't read this file's structure (" + errText(e) + "). Playback may still work; transcribing and clips may not.", "error"); }
   } else {
     video.removeAttribute("src"); video.load();
@@ -886,10 +895,11 @@ video.addEventListener("loadedmetadata", () => {
   if (!S.duration && isFinite(video.duration)) S.duration = video.duration;
   if (!S.res && video.videoWidth) S.res = `${video.videoWidth}×${video.videoHeight}`;
   if (!S.width && video.videoWidth) { S.width = video.videoWidth; S.height = video.videoHeight; }
-  if (S.file && !video.videoWidth) $("remuxBanner").hidden = false;
+  if (S.file && !video.videoWidth && !audioOnly()) $("remuxBanner").hidden = false;
   renderFileInfo(); renderRoles(); requestDraw();
 });
 video.addEventListener("error", () => { if (S.file && video.getAttribute("src")) $("remuxBanner").hidden = false; });
+$("addVideoBtn").addEventListener("click", pickVideo);
 $("remuxBtn").addEventListener("click", async () => {
   if (S.busy || !S.file) return;
   S.busy = "remux"; S.cancel = { conv: null, cancelled: false }; renderPipeline();
@@ -913,13 +923,23 @@ function addClip(start: number, end: number, extra: Partial<ClipItem> = {}) {
   const c: ClipItem = { id: rid(), start, end, title: "", status: "ready", target: "orig", ...extra };
   S.clips.push(c); changed("clips"); return c;
 }
+/** The recording has sound but no picture (e.g. just the audio of a VOD). */
+const audioOnly = () => S.tracks.length > 0 && !S.width;
+function pickVideo() { S.pendingOpen = S.sid; $("fileIn").click(); }
+/** needFile, plus a picture: clips and screenshots can't come from an audio file. */
+function needVideo(what: string) {
+  if (!needFile(what)) return false;
+  if (!audioOnly()) return true;
+  toast(`This is an audio file, so there's no picture. Add the video to ${what}.`, "error", { label: "Add the video", fn: pickVideo });
+  return false;
+}
 function needFile(what: string) {
   if (S.file) return true;
   toast(`Pick the recording first to ${what}.`, "error", { label: "Pick file", fn: () => { S.pendingOpen = S.sid; $("fileIn").click(); } });
   return false;
 }
 function exportClip(c: ClipItem) {
-  if (!needFile("export clips")) return;
+  if (!needVideo("export clips")) return;
   const sid = S.sid;
   c.status = "saving"; c.error = ""; c.progress = 0; renderClips();
   clipQueue = clipQueue.then(() => doExport(c, sid));
@@ -979,7 +999,7 @@ async function doExport(c: ClipItem, sid: string | null) {
   if (S.sid === snap.sid) changed("clips");
 }
 const presetClip = (n: number) => {
-  if (!needFile("cut clips")) return;
+  if (!needVideo("cut clips")) return;
   const end = video.currentTime, c = addClip(end - n, end);
   if (c) exportClip(c);
 };
@@ -1278,6 +1298,9 @@ function renderFileInfo() {
   $("fName").textContent = S.title && S.title !== S.base ? `${S.title} — ${S.name}` : S.name || S.title; $("fName").title = S.name;
   $("fMeta").textContent = [S.duration ? fmt(S.duration) : "", S.res, S.size ? (S.size / 1048576).toFixed(0) + " MB" : "", S.file ? "" : "not loaded"].filter(Boolean).join(" · ");
   $("tTot").textContent = fmt(S.duration);
+  const audio = audioOnly();
+  $("main").classList.toggle("audio-only", audio);
+  $("audioNote").hidden = !audio;
 }
 function renderTracks() {
   const sel = $sel("audioTrack"); sel.textContent = "";
@@ -1411,7 +1434,7 @@ let segEls: HTMLDivElement[] = [], curSeg = -1, lastScroll = 0;
 function renderTranscript() {
   const list = $("segList"); list.textContent = ""; segEls = []; curSeg = -1;
   if (!S.segments.length && S.busy === "transcribe") { list.append(skeleton(6)); return; }
-  if (!S.segments.length) { list.append(el("div", { class: "emptynote", text: "No transcript yet. Press Transcribe, or import an .srt / .vtt / .txt file." })); return; }
+  if (!S.segments.length) { list.append(el("div", { class: "emptynote", text: "No transcript yet. Press Transcribe, or import a transcript you already have." })); return; }
   const q = $in("trSearch").value.trim().toLowerCase(), frag = document.createDocumentFragment();
   const pinned = new Set(S.points.points.map((p) => p.time));
   S.segments.forEach((g, i) => {
@@ -1449,7 +1472,7 @@ $("segList").addEventListener("click", (e) => {
   if (b.dataset.act === "seek") seek(g.s);
   else if (b.dataset.act === "pin") pinPoint(g.s, g.t);
   else if (b.dataset.act === "clip") {
-    if (!needFile("cut clips")) return;
+    if (!needVideo("cut clips")) return;
     const st = Math.max(0, g.s - 2), c = addClip(st, Math.min(S.duration || Infinity, st + S.settings.presets[1]));
     if (c) exportClip(c);
   } else if (b.dataset.act === "mark") { addMarker(g.s, g.t.slice(0, 80)); toast("Marker added at " + fmt(g.s)); }
@@ -1478,14 +1501,16 @@ $("trImport").addEventListener("click", pickSubs);
 $("trImport2").addEventListener("click", pickSubs);
 $("trFile").addEventListener("change", async (e) => {
   const input = e.target as HTMLInputElement;
-  const f = input.files?.[0]; input.value = ""; if (!f) return;
+  const f = input.files?.[0]; input.value = ""; if (f) await importTranscript(f);
+});
+async function importTranscript(f: File) {
   try {
     const segs = parseTranscriptFile(await f.text(), f.name, S.duration);
     if (!segs.length) throw new Error("no text found in that file");
     S.segments = segs; S.tr = null; S.pipe.transcribe = "done"; S.status = `Imported ${segs.length} lines.`;
     changed("segments"); setTab("T"); toast(`Imported ${segs.length} lines.`, "ok");
-  } catch (err) { toast("Import failed: " + errText(err) + ". Use an .srt, .vtt or plain .txt file.", "error"); }
-});
+  } catch (err) { toast("Import failed: " + errText(err) + ". Use an .srt, .vtt, .txt or Deepgram .json file.", "error"); }
+}
 $("trSrt").addEventListener("click", () => (S.segments.length ? saveOut("transcript.srt", toSRT(S.segments), "application/x-subrip") : toast("No transcript to export yet.", "error")));
 $("trCopy").addEventListener("click", () => (S.segments.length ? copyText(S.segments.map((g) => `[${fmt(g.s)}] ${g.t}`).join("\n")) : toast("No transcript to copy yet.", "error")));
 
@@ -1553,7 +1578,7 @@ $("ptList").addEventListener("click", async (e) => {
     });
   }
   else if (a === "shot") {
-    if (!needFile("grab screenshots")) return;
+    if (!needVideo("grab screenshots")) return;
     try {
       if (!video.error && video.readyState >= HTMLMediaElement.HAVE_METADATA && Math.abs(video.currentTime - p.time) > 0.5) {
         seek(p.time);
@@ -1818,7 +1843,7 @@ $("clipList").addEventListener("change", (e) => {
 $("saveAll").addEventListener("click", () => {
   const sug = S.clips.filter((c) => c.status === "suggested");
   if (!sug.length) return toast("No suggested clips. Draft the review to get some.");
-  if (!needFile("export clips")) return;
+  if (!needVideo("export clips")) return;
   sug.forEach(exportClip);
 });
 
@@ -2027,6 +2052,7 @@ function renderSettingsFields() {
   $("rowTUrl").hidden = !tp.custom; $in("sTUrl").value = s.tUrl;
   $("rowTKey").hidden = !!tp.nokey; $in("sTKey").value = s.tKeys[s.tProv] || "";
   const kl = $<HTMLAnchorElement>("tKeyLink"); kl.hidden = !(tp.keyUrl && tp.keyUrl.startsWith("https://")); if (!kl.hidden) kl.href = tp.keyUrl!;
+  $("tKeyHint").hidden = tp.kind !== "deepgram";
   $("rowTModel").hidden = !!tp.nomodel || tp.kind === "local" || tp.kind === "browser";
   $in("sTModel").value = s.tModels[s.tProv] || tp.model || "";
   $in("sTModel").placeholder = tp.model || "";
@@ -2161,7 +2187,7 @@ const TOUR_PAGES: TourPage[] = [
           ? "inside the Claude desktop app, pick Groq, OpenAI, or a local Whisper command in Settings."
           : "runs right on your PC with no API key (fast with WebGPU; slow on CPU)."),
         el("li", {}, el("b", { text: "Fast & cheap cloud option: " }), "Groq Whisper costs pennies per hour of audio — plug a key into Settings."),
-        el("li", {}, el("b", { text: "Already have subtitles? " }), "Import an ", el("code", { text: ".srt" }), ", ", el("code", { text: ".vtt" }), ", or ", el("code", { text: ".txt" }), " directly."),
+        el("li", {}, el("b", { text: "Already have a transcript? " }), "Import an ", el("code", { text: ".srt" }), ", ", el("code", { text: ".vtt" }), " or ", el("code", { text: ".txt" }), " file, or the ", el("code", { text: ".json" }), " file from Deepgram. Export SRT turns any of them into subtitles."),
       ),
     ],
   },
@@ -2227,8 +2253,10 @@ $("drop").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key ==
 $("changeBtn").addEventListener("click", () => { S.pendingOpen = null; $("fileIn").click(); });
 async function takeFiles(files: FileList | File[]) {
   if (S.busy) { toast("Finish or cancel the current task before opening another video.", "error"); return; }
-  const vids = [...files].filter((f) => /^video\//.test(f.type) || /\.(mkv|mp4|mov|flv|webm|m4v|ts)$/i.test(f.name));
-  if (!vids.length) { if (files.length) toast("That isn't a video file. Drop an OBS recording (MKV or MP4).", "error"); return; }
+  const vids = [...files].filter((f) => isMediaFile(f.name, f.type));
+  const tr = [...files].find((f) => /\.(srt|vtt|txt|json)$/i.test(f.name));
+  if (!vids.length && tr) { if (S.sid) void importTranscript(tr); else toast("Open the recording first, then drop its transcript here.", "error"); return; }
+  if (!vids.length) { if (files.length) toast("That isn't a video or audio file. Drop a recording (MKV, MP4) or its audio (M4A, MP3).", "error"); return; }
   if (!$("tour").hidden) closeTour();
   $("library").hidden = true;
   const pending = S.pendingOpen; S.pendingOpen = null;
@@ -2249,7 +2277,7 @@ $("cancelBtn").addEventListener("click", cancelBusy);
 $("inBtn").addEventListener("click", () => { S.inPt = video.currentTime; renderClipbar(); requestDraw(); });
 $("outBtn").addEventListener("click", () => { S.outPt = video.currentTime; renderClipbar(); requestDraw(); });
 function saveRange() {
-  if (!needFile("cut clips")) return;
+  if (!needVideo("cut clips")) return;
   if (S.inPt == null || S.outPt == null) return toast("Set an in point [ and an out point ] first.", "error");
   const a = Math.min(S.inPt, S.outPt), b = Math.max(S.inPt, S.outPt), c = addClip(a, b);
   if (c) exportClip(c);

@@ -4,6 +4,10 @@
 import { parsePoints, type Mode } from "./points";
 import { parseReview, sectionBuckets, unreviewedDrafts } from "./review";
 
+/** Files the app opens: any video, or just the sound of one (e.g. a VOD's audio). */
+export const isMediaFile = (name: string, type = "") =>
+  /^(video|audio)\//.test(type) || /\.(mkv|mp4|mov|flv|webm|m4v|ts|m4a|aac|mp3|opus|ogg|wav|flac)$/i.test(name);
+
 export interface Session {
   id: string;
   /** Game title (defaults to the recording's file name). */

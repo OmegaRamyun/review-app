@@ -93,3 +93,9 @@ test("session ids are valid and unique", () => {
   assert.ok(long.length <= 64 && long.endsWith("-2"));
   assert.equal(L.fileStem("C:\\a\\b.c.mkv"), "b.c");
 });
+
+test("isMediaFile takes video and audio files, by type or by name", () => {
+  for (const n of ["run.mkv", "vod.MP4", "vod.ts", "vod.m4a", "vod.mp3", "vod.aac", "vod.opus"]) assert.ok(L.isMediaFile(n), n);
+  assert.ok(L.isMediaFile("noext", "audio/mpeg"));
+  for (const [n, t] of [["notes.srt", ""], ["shot.png", "image/png"], ["a.txt", "text/plain"]]) assert.ok(!L.isMediaFile(n, t), n);
+});

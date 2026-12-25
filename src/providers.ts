@@ -83,13 +83,21 @@ export function parseOpenAI(j: { segments?: { start: number; end: number; text?:
   return segs;
 }
 
-export function parseDeepgram(j: { results?: { utterances?: { start: number; end: number; transcript?: string }[]; channels?: { alternatives?: { transcript?: string }[] }[] } }, offset: number, dur: number): Seg[] {
-  let segs = (j.results?.utterances ?? []).map((u) => ({ s: u.start + offset, e: u.end + offset, t: String(u.transcript ?? "").trim() })).filter((x) => x.t);
-  if (!segs.length) {
-    const t = j.results?.channels?.[0]?.alternatives?.[0]?.transcript;
-    if (t) segs = [{ s: offset, e: offset + dur, t }];
-  }
-  return segs;
+interface DeepgramJson {
+  results?: {
+    utterances?: { start: number; end: number; transcript?: string }[];
+    channels?: { alternatives?: { transcript?: string; words?: { word?: string; punctuated_word?: string; start: number; end: number }[] }[] }[];
+  };
+}
+/** Utterances when the request asked for them, else the word list grouped into lines, else one flat block. */
+export function parseDeepgram(j: DeepgramJson, offset: number, dur: number): Seg[] {
+  const utt = (j.results?.utterances ?? []).map((u) => ({ s: u.start + offset, e: u.end + offset, t: String(u.transcript ?? "").trim() })).filter((x) => x.t);
+  if (utt.length) return utt;
+  const alts = (j.results?.channels ?? []).map((c) => c.alternatives?.[0]);
+  const lines = alts.flatMap((a) => wordsToLines((a?.words ?? []).map((w) => ({ s: w.start + offset, e: w.end + offset, t: String(w.punctuated_word ?? w.word ?? "") }))));
+  if (lines.length) return lines.sort((a, b) => a.s - b.s);
+  const t = alts[0]?.transcript;
+  return t ? [{ s: offset, e: offset + dur, t }] : [];
 }
 
 /** AssemblyAI /sentences (times in milliseconds). */
@@ -97,20 +105,24 @@ export function parseAssembly(j: { sentences?: { start: number; end: number; tex
   return (j.sentences ?? []).map((x) => ({ s: x.start / 1000 + offset, e: x.end / 1000 + offset, t: String(x.text ?? "").trim() })).filter((x) => x.t);
 }
 
-/** ElevenLabs word list → lines (break on sentence end, >0.8 s pause, or 12 s length). */
-export function parseEleven(j: { words?: { text: string; start: number; end: number; type?: string }[]; text?: string }, offset: number, dur: number): Seg[] {
+/** Timed words → lines (break on sentence end, >0.8 s pause, or 12 s length). */
+function wordsToLines(words: readonly Seg[]): Seg[] {
   const segs: Seg[] = [];
   let cur: Seg | null = null;
   const flush = () => { if (cur && cur.t) segs.push(cur); cur = null; };
-  for (const w of j.words ?? []) {
-    if (w.type === "spacing") continue;
-    if (cur && (w.start + offset - cur.e > 0.8 || w.end + offset - cur.s > 12)) flush();
-    if (!cur) cur = { s: w.start + offset, e: w.end + offset, t: "" };
-    cur.t += (cur.t ? " " : "") + w.text;
-    cur.e = w.end + offset;
-    if (/[.!?…]["')\]]*$/.test(w.text)) flush();
+  for (const w of words) {
+    if (cur && (w.s - cur.e > 0.8 || w.e - cur.s > 12)) flush();
+    if (!cur) cur = { s: w.s, e: w.e, t: "" };
+    cur.t += (cur.t ? " " : "") + w.t;
+    cur.e = w.e;
+    if (/[.!?…]["')\]]*$/.test(w.t)) flush();
   }
   flush();
+  return segs;
+}
+
+export function parseEleven(j: { words?: { text: string; start: number; end: number; type?: string }[]; text?: string }, offset: number, dur: number): Seg[] {
+  const segs = wordsToLines((j.words ?? []).filter((w) => w.type !== "spacing").map((w) => ({ s: w.start + offset, e: w.end + offset, t: w.text })));
   if (!segs.length && j.text) segs.push({ s: offset, e: offset + dur, t: String(j.text).trim() });
   return segs;
 }
@@ -178,7 +190,22 @@ export function parsePlain(text: string, duration: number): Seg[] {
   return lines.map((t, i) => ({ s: (i / lines.length) * D, e: ((i + 1) / lines.length) * D, t }));
 }
 
+/** A result file saved from Deepgram. Null when the text isn't JSON at all. */
+function parseJsonTranscript(text: string, name: string, duration: number): Seg[] | null {
+  const named = /\.json$/i.test(name);
+  if (!named && !text.trimStart().startsWith("{")) return null;
+  let j: DeepgramJson & { metadata?: { duration?: number } };
+  try { j = JSON.parse(text.trim()); } catch {
+    if (named) throw new Error("that JSON file is incomplete or damaged");
+    return null;
+  }
+  if (!j?.results?.channels && !j?.results?.utterances) throw new Error("that JSON file isn't a Deepgram result");
+  return parseDeepgram(j, 0, j.metadata?.duration || duration);
+}
+
 export function parseTranscriptFile(text: string, name: string, duration: number): Seg[] {
+  const json = parseJsonTranscript(text, name, duration);
+  if (json) return json;
   let segs = /\.(srt|vtt)$/i.test(name) || text.includes("-->") ? parseSubs(text) : [];
   if (!segs.length) segs = parsePlain(text, duration);
   return segs.sort((a, b) => a.s - b.s);

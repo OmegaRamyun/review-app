@@ -21,6 +21,18 @@ test("deepgram utterances with offset", () => {
   assert.deepEqual(P.parseDeepgram(j, 100, 10), [{ s: 100.5, e: 101.5, t: "yo" }]);
   assert.deepEqual(P.parseDeepgram({ results: { channels: [{ alternatives: [{ transcript: "flat" }] }] } }, 0, 9), [{ s: 0, e: 9, t: "flat" }]);
 });
+test("deepgram result file: words become timed lines", () => {
+  const w = (punctuated_word, start, end) => ({ word: punctuated_word.toLowerCase(), punctuated_word, start, end });
+  const words = [w("Hello", 684, 684.4), w("there.", 684.5, 685), w("Next", 685.1, 685.4), w("bit", 690, 690.3)];
+  const j = { metadata: { duration: 700 }, results: { channels: [{ alternatives: [{ transcript: "Hello there. Next bit", words }] }] } };
+  const want = [{ s: 684, e: 685, t: "Hello there." }, { s: 685.1, e: 685.4, t: "Next" }, { s: 690, e: 690.3, t: "bit" }];
+  assert.deepEqual(P.parseTranscriptFile(JSON.stringify(j), "result.json", 0), want);
+  assert.deepEqual(P.parseTranscriptFile("\uFEFF" + JSON.stringify(j, null, 2), "pasted.txt", 0), want);
+  assert.deepEqual(P.parseSubs(P.toSRT(want)), want);
+  assert.throws(() => P.parseTranscriptFile('{"a":1}', "x.json", 0), /isn't a Deepgram result/);
+  assert.throws(() => P.parseTranscriptFile('{"results":', "x.json", 0), /incomplete/);
+  assert.equal(P.parseTranscriptFile("{laughs} hi\nyo", "t.txt", 10).length, 2);
+});
 test("assemblyai sentences are milliseconds", () => {
   assert.deepEqual(P.parseAssembly({ sentences: [{ start: 1500, end: 2500, text: "Hi." }] }, 60), [{ s: 61.5, e: 62.5, t: "Hi." }]);
 });

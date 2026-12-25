@@ -88,6 +88,8 @@ kbd{font-family:var(--mono);font-size:11px;border:1px solid var(--line-strong);b
 .banner{border:1px solid var(--mark);background:var(--panel);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
 .vwrap{position:relative;background:var(--video-bg);border-radius:14px;border:1px solid var(--line);overflow:hidden;aspect-ratio:16/9;max-height:56vh;width:100%}
 #video{width:100%;height:100%;display:block;background:var(--video-bg);object-fit:contain}
+.audio-only .vwrap,.audio-only #clipbar,.audio-only #audioSegRow,.audio-only #saveRange,.audio-only #modePill{display:none}
+#audioNote .grow{min-width:200px}
 #markerBar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #markerBar input{flex:1 1 200px;min-width:0}
 input[type=text],input[type=number],input[type=password],input[type=url],select,textarea{background:var(--well);border:1px solid var(--line-strong);border-radius:10px;padding:7px 10px;min-width:0;width:100%;transition:border-color 140ms var(--ease-out),box-shadow 140ms var(--ease-out)}

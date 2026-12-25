@@ -14,7 +14,7 @@ Nothing to install, no account. Your video never leaves your computer.
    - **In-browser Whisper**: free, no key, nothing uploaded. Runs on your own PC, so see the hardware note below.
    - **Groq** (~$0.04 per hour of audio): fast and cheap; needs a free API key.
    - Also OpenAI, Mistral, Deepgram, AssemblyAI, ElevenLabs or any OpenAI-compatible endpoint.
-   - Or **import subtitles** (.srt / .vtt / .txt) if you already have them.
+   - Or **import a transcript** you already have: .srt, .vtt, .txt, or the .json file from Deepgram. **Export SRT** then gives you subtitles.
 4. **Pin points** while you scrub (<kbd>P</kbd>, or "Pin" on a transcript line), sort them into buckets and grab screenshots.
 5. **Begin the exegesis**: an AI reads your commentary and points and drafts each section. It is told never to invent anything and never to give a score (only you set the score). Every AI section is flagged until you read it and press **I've reviewed this**; exports stay locked until you do.
 6. **Export**:
