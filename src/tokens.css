@@ -1,0 +1,34 @@
+/* Shared design language: colour roles, type, shape, motion.
+   Exegesis and Compression Protocol use these pink values as they are. Another app
+   keeps every name here and swaps the hue (Cabal: ember). See DESIGN.md. */
+@font-face{font-family:"Google Sans Flex";src:url("./fonts/google-sans-flex.woff2") format("woff2");font-weight:100 1000;font-display:swap}
+@font-face{font-family:"Literata";src:url("./fonts/literata.woff2") format("woff2");font-weight:200 900;font-display:swap}
+@font-face{font-family:"Literata";src:url("./fonts/literata-italic.woff2") format("woff2");font-weight:200 900;font-style:italic;font-display:swap}
+:root{
+  color-scheme:dark;
+  --surface:#191113;--surface-low:#22191b;--surface-container:#271d20;--surface-high:#32272a;--surface-highest:#3d3134;
+  --on-surface:#f1dfe2;--on-surface-variant:#d7c1c6;--outline:#a08c91;--outline-variant:#524347;
+  --primary:#ffb0cb;--on-primary:#5f1134;--primary-container:#7d2a4b;--on-primary-container:#ffd9e3;
+  --secondary-container:#5b3f48;--on-secondary-container:#ffd9e3;
+  --error:#ffb4ab;--error-container:#93000a;--on-error-container:#ffdad6;--ok:#8fd6b4;
+  --unchecked:#3f2430;--scrim:rgba(0,0,0,.6);
+  --energy-1:#e0337c;--energy-2:#ff6fae;--energy-3:#ffb48a;
+  --energy-glow:rgba(255,111,174,.32);--energy-glow-warm:rgba(255,180,138,.22);
+  --energy:linear-gradient(90deg,var(--energy-1),var(--energy-2) 45%,var(--energy-3));
+  --energy-loop:linear-gradient(90deg,var(--energy-1),var(--energy-2),var(--energy-3),var(--energy-2),var(--energy-1));
+  --font:"Google Sans Flex",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --font-read:"Literata",Georgia,"Times New Roman",serif;
+  --text-lg:1.25rem;--text-body:1rem;--text-sm:.875rem;
+  --shape-sm:12px;--shape-md:16px;--shape-lg:28px;--shape-full:999px;
+  --ease:cubic-bezier(.22,1,.36,1);--fast:160ms;--energy-recede:600ms;
+}
+@media (prefers-color-scheme:light){:root{
+  color-scheme:light;
+  --surface:#fff8f8;--surface-low:#fff0f2;--surface-container:#fbe9ec;--surface-high:#f5e3e6;--surface-highest:#efdde0;
+  --on-surface:#22191b;--on-surface-variant:#524347;--outline:#847377;--outline-variant:#d7c1c6;
+  --primary:#a2195a;--on-primary:#fff;--primary-container:#ffd9e3;--on-primary-container:#3e001d;
+  --secondary-container:#ffd9e3;--on-secondary-container:#2c151c;
+  --error:#ba1a1a;--error-container:#ffdad6;--on-error-container:#410002;--ok:#1c6b4c;
+  --unchecked:#ffe1ea;--scrim:rgba(34,25,27,.45);
+  --energy-glow:rgba(224,51,124,.22);--energy-glow-warm:rgba(255,140,90,.18);
+}}

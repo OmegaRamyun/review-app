@@ -8,7 +8,15 @@ import { fmtStamp, pointsIn } from "./review";
 export type Style = "dev" | "consumer" | "playtest";
 export type Length = "short" | "standard" | "long";
 
-export interface Seg { s: number; e: number; t: string }
+export interface Seg {
+  s: number; e: number; t: string;
+  /** The AI says this line is the game's own text: read aloud by the reviewer, or spoken by the game. */
+  game?: boolean;
+  /** The reviewer's own ruling on that. It always wins over the AI's. */
+  mark?: "game" | "me";
+}
+/** Whose words a transcript line is: true when they belong to the game, not the reviewer. */
+export const isGameLine = (g: Seg): boolean => (g.mark ? g.mark === "game" : g.game === true);
 export interface Marker { t: number; note: string }
 
 export interface ExegesisInput {
@@ -55,10 +63,12 @@ export function exegesisBuckets(mode: Mode, points: readonly Point[]): string[] 
 /** Transcript as `[m:ss] text` lines, merging lines closer than `merge` seconds; markers interleaved. */
 export function transcriptLines(segments: readonly Seg[], markers: readonly Marker[], merge = 0): string {
   const items: { s: number; t: string }[] = [];
-  let grp: { s: number; t: string } | null = null;
+  let grp: { s: number; t: string } | null = null, was: Seg["mark"];
   for (const g of segments) {
-    if (merge && grp && g.s - grp.s < merge) { grp.t += " " + g.t; continue; }
-    grp = { s: g.s, t: g.t };
+    // A line the reviewer has ruled on keeps its label, so it never merges into the other kind.
+    if (merge && grp && g.s - grp.s < merge && g.mark === was) { grp.t += " " + g.t; continue; }
+    was = g.mark;
+    grp = { s: g.s, t: (g.mark === "game" ? "(GAME TEXT) " : g.mark === "me" ? "(REVIEWER) " : "") + g.t };
     items.push(grp);
   }
   for (const m of markers) items.push({ s: m.t, t: "MARKER: " + (m.note || "(no note)") });
@@ -87,17 +97,21 @@ export function exegesisPrompt(input: ExegesisInput, maxChars = 240000): { promp
     "never invent mechanics, story details, names, numbers or opinions. If a section has nothing to go on, write exactly",
     "\"Not discussed in the recording.\" Cite moments with timestamps in square brackets like [12:34].",
     "Criticism must be constructive: what happened, why it hurts, and a concrete suggestion. Do not give a score.",
-    "The recording may be a live stream. Skip talk that isn't about the game: chat, donations, breaks, and dialogue spoken by the game itself.",
+    "The recording may be a live stream. Skip talk that isn't about the game: chat, donations, and breaks.",
+    "The reviewer often reads the game's dialogue, narration and menus aloud, and the game may have voices of its own. The transcript does not mark this, so work it out: story narration, characters talking to each other, and lines that answer nothing the reviewer said are the GAME's words, even when they say \"I\" or \"my\".",
+    "The game's words are never the reviewer's opinion, history or feelings. What counts as the review is how the reviewer reacts to them: laughing, praising, complaining, or being confused. If a line of the game matters, say it is the game's line.",
     input.mode === "rapid" ? "This is a demo-day quick take: short, punchy, one or two sentences per section." : "",
     STYLE[input.style] ?? STYLE.dev,
     `Total length: about ${words} words across all sections.`,
     "",
     "Reply with ONE JSON object in a single code block and nothing else (no artifact, no file), shaped exactly like:",
-    '{"sections": {"<section id>": "<prose; separate paragraphs with a blank line>"}, "points": [{"t": "m:ss", "bucket": "<bucket id>", "quote": "words copied from the transcript", "text": "one-sentence note"}], "chapters": [{"t": "m:ss", "title": "..."}], "clips": [{"start": "m:ss", "end": "m:ss", "title": "short title", "why": "why this moment matters"}], "fixes": [{"heard": "wrong words", "meant": "right words"}]}',
+    '{"title": "name of the game", "verdict_line": "one-line verdict", "who_for": "who would like it", "sections": {"<section id>": "<prose; separate paragraphs with a blank line>"}, "points": [{"t": "m:ss", "bucket": "<bucket id>", "quote": "words copied from the transcript", "text": "one-sentence note"}], "chapters": [{"t": "m:ss", "title": "..."}], "clips": [{"start": "m:ss", "end": "m:ss", "title": "short title", "why": "why this moment matters"}], "fixes": [{"heard": "wrong words", "meant": "right words"}], "game_text": ["m:ss-m:ss"]}',
     "Use exactly these section ids:",
     sec,
+    "title, verdict_line (up to 12 words) and who_for (up to 10 words) come from what the reviewer said. Leave one empty if they never said it.",
     "points: sort the moments worth keeping into buckets, 10–30 for a full session, spread over the whole recording. A bucket id is one of the section ids above" + (spare.length ? `, or one of: ${spare.map((b) => `"${b}" (${bucketLabel(b).replace(/ \(rapid\)$/, "")})`).join(", ")}. If you use one of those, write a section for it too.` : "."),
-    "Copy each quote word for word (up to 25 words) from the line at that time. The note says what the reviewer thought, in their voice.",
+    "Copy each quote word for word (up to 25 words) from the line at that time. The note says what the reviewer thought, in their voice. Quote the reviewer's reaction, not the game text they were reading.",
+    "game_text: every stretch of the transcript that is the game's words. Each entry is the time of its first line and the time of its last line; use the same time twice for a single line. Leave out lines where the reviewer is reacting, and lines you can't tell. Lines marked (GAME TEXT) or (REVIEWER) were settled by the reviewer: follow them.",
     "fixes: the transcript was typed by a machine, so some words are misheard. List up to 40 that are clearly wrong and that you can work out from the context: names of games, people and places, game terms, and nonsense words. \"heard\" is copied exactly from one transcript line, long enough that the same words are never right somewhere else. Leave out anything you are unsure of, and leave grammar, swearing and slang alone. Use the right words yourself in the sections and notes.",
     "chapters: 3–10 entries, the first at 0:00. clips: 3–8 moments of 5–60 seconds that the review cites.",
     "",
@@ -121,11 +135,43 @@ export function exegesisPrompt(input: ExegesisInput, maxChars = 240000): { promp
   return { prompt: head + "\n" + body, buckets, warn };
 }
 
+/** Line numbers inside the time ranges the AI gave as the game's own words. Null when it gave none at all. */
+export function gameLines(v: unknown, segments: readonly Seg[]): number[] | null {
+  if (!Array.isArray(v)) return null;
+  // Times in the prompt are whole seconds, so compare whole seconds.
+  const spans = v.flatMap((r) => {
+    const [a, b] = String(r ?? "").split(/\s*(?:-|–|—|to)\s*/).map(parseClock);
+    if (a === null || a === undefined) return [];
+    const end = b ?? a;
+    return end >= a ? [[Math.floor(a), Math.floor(end)]] : [];
+  });
+  return segments.flatMap((g, i) => (spans.some(([a, b]) => Math.floor(g.s) >= a && Math.floor(g.s) <= b) ? [i] : []));
+}
+
+/** True when a point's whole quote is the game's words. Worked out live, so correcting a line corrects the point. */
+export function quoteIsGame(p: { time: number; quote: string }, segments: readonly Seg[]): boolean {
+  let rest = p.quote.trim();
+  if (!rest) return false;
+  let i = segments.findIndex((g) => Math.abs(g.s - p.time) < 15 && !!g.t.trim() && rest.startsWith(g.t.trim()));
+  if (i < 0) return false;
+  for (; i < segments.length && rest; i++) {
+    const t = segments[i].t.trim();
+    if (!rest.startsWith(t)) return false;
+    if (!isGameLine(segments[i])) return false;
+    rest = rest.slice(t.length).trim();
+  }
+  return !rest;
+}
+
 export interface FoundPoint { bucket: string; time: number; quote: string; text: string }
 /** Words the AI thinks were misheard. Nothing changes until the reviewer accepts one. */
 export interface Fix { heard: string; meant: string }
 export interface ExegesisResult {
+  /** Suggestions for the top of the review; empty when the AI had nothing to go on. */
+  head: { title: string; verdict: string; who_for: string };
   fixes: Fix[];
+  /** Lines that are the game's words; null when the answer didn't say. */
+  game: number[] | null;
   sections: Record<string, string>;
   points: FoundPoint[];
   chapters: { t: number; title: string }[];
@@ -149,7 +195,7 @@ export function extractJson(text: string): unknown {
     const a = c.indexOf("{"), b = c.lastIndexOf("}");
     if (a >= 0 && b > a) { try { return JSON.parse(c.slice(a, b + 1)); } catch { /* next */ } }
   }
-  throw new Error("The AI's reply was not the JSON it was asked for. Press the button again — models slip up sometimes.");
+  throw new Error("The AI's reply was not the JSON it was asked for. Try again.");
 }
 
 const fixRe = (heard: string) =>
@@ -191,7 +237,7 @@ export function groundPoint(time: number, quote: string, segments: readonly Seg[
 }
 
 export function parseExegesis(text: string, buckets: readonly string[], duration = Infinity, segments: readonly Seg[] = [], allowed: readonly string[] = buckets): ExegesisResult {
-  const v = extractJson(text) as { sections?: unknown; points?: unknown; chapters?: unknown; clips?: unknown; fixes?: unknown };
+  const v = extractJson(text) as { title?: unknown; verdict_line?: unknown; who_for?: unknown; sections?: unknown; points?: unknown; chapters?: unknown; clips?: unknown; fixes?: unknown; game_text?: unknown };
   if (!v || typeof v !== "object" || !v.sections || typeof v.sections !== "object")
     throw new Error("The AI's reply had no review sections. Press the button again.");
   const sections: Record<string, string> = {};
@@ -230,10 +276,12 @@ export function parseExegesis(text: string, buckets: readonly string[], duration
     .filter((c): c is { start: number; end: number; title: string; why: string } =>
       c.start !== null && c.end !== null && c.end > c.start && c.start < duration)
     .map((c) => ({ ...c, end: Math.min(c.end, c.start + 60, duration) }));
-  return { sections, points, chapters, clips, fixes };
+  const line = (x: unknown) => (typeof x === "string" ? x.replace(/\s+/g, " ").trim().slice(0, 160) : "");
+  const head = { title: line(v.title), verdict: line(v.verdict_line), who_for: line(v.who_for) };
+  return { head, sections, points, chapters, clips, fixes, game: gameLines(v.game_text, segments) };
 }
 
-export interface MdNote { time: number; text: string; quote: string; shot: string | null }
+export interface MdNote { time: number; text: string; quote: string; shot: string | null; game?: boolean }
 export interface MdSection { label: string; prose: string; notes?: readonly MdNote[] }
 
 /**
@@ -260,7 +308,7 @@ export function reviewMarkdown(
     if (notes.length) {
       out.push("", "Field notes:", "");
       for (const n of notes) {
-        const said = n.quote.trim() ? ` — *"${n.quote.trim()}"*` : "";
+        const said = n.quote.trim() ? ` — ${n.game ? "from the game: " : ""}*"${n.quote.trim()}"*` : "";
         out.push(`- \`[${fmtStamp(n.time)}]\` ${n.text.trim() || "(no note)"}${said}`);
         const path = n.shot && opts.shotPath ? opts.shotPath(n.shot) : null;
         if (path) out.push(`  ![${s.label} at ${fmtStamp(n.time)}](${path})`);

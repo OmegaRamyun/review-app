@@ -126,3 +126,11 @@ test("AI points keep a section unchecked until it is signed off", () => {
   assert.deepEqual(R.unreviewedDrafts(rv, ["camera"], [p]), ["camera"]);
   assert.deepEqual(R.unreviewedDrafts(rv, ["camera"], [{ ...p, ai: undefined }]), []);
 });
+
+test("filling again keeps text the reviewer edited, even before it is checked", () => {
+  const rv = R.emptyReview(); rv.sections.good = { prose: "my edit", draft: true, edited: true }; rv.sections.bad = { prose: "ai", draft: true };
+  assert.deepEqual(R.applyDraft(rv, { good: "new", bad: "new" }), { filled: ["bad"], kept: ["good"] });
+  rv.ai_head = true;
+  const back = R.parseReview(JSON.stringify(rv));
+  assert.equal(back.sections.good.edited, true); assert.equal(back.ai_head, true); assert.ok(!("ai_head" in R.parseReview(JSON.stringify(R.emptyReview()))));
+});

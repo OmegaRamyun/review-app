@@ -115,3 +115,30 @@ test("the prompt asks for points and fixes, and leaves out the AI's own earlier 
   assert.match(prompt, /"points": \[/); assert.match(prompt, /"fixes": \[/);
   assert.ok(!prompt.includes("made by the AI")); assert.ok(!buckets.includes("feel"));
 });
+
+test("title, verdict line and who it's for are read, and may be missing", () => {
+  const ok = X.parseExegesis(JSON.stringify({ title: " Spoopy ", verdict_line: "Good\nfun", who_for: 5, sections: { camera: "x" } }), ["camera"]);
+  assert.deepEqual(ok.head, { title: "Spoopy", verdict: "Good fun", who_for: "" });
+});
+
+test("game text read aloud: ranges become lines, and the reviewer's ruling wins", () => {
+  const segs = [{ s: 10.2, e: 12, t: "I left the village." }, { s: 12.9, e: 14, t: "I never went back." }, { s: 15, e: 16, t: "Ha, that's sad." }, { s: 20, e: 21, t: "Press the lever." }];
+  const { game } = X.parseExegesis(JSON.stringify({ sections: { good: "x" }, game_text: ["0:10-0:12", "0:20", "nonsense", null, "0:30-0:05"] }), ["good"], 60, segs);
+  assert.deepEqual(game, [0, 1, 3]);
+  assert.equal(X.parseExegesis(JSON.stringify({ sections: { good: "x" } }), ["good"], 60, segs).game, null);
+  for (const i of game) segs[i].game = true;
+  assert.equal(X.quoteIsGame({ time: 10.2, quote: "I left the village. I never went back." }, segs), true);
+  assert.equal(X.quoteIsGame({ time: 12.9, quote: "I never went back. Ha, that's sad." }, segs), false);
+  assert.equal(X.quoteIsGame({ time: 15, quote: "Ha, that's sad." }, segs), false);
+  segs[0].mark = "me"; segs[2].mark = "game";
+  assert.equal(X.isGameLine(segs[0]), false);
+  assert.equal(X.quoteIsGame({ time: 10.2, quote: "I left the village. I never went back." }, segs), false);
+  const lines = X.transcriptLines(segs, [], 60);
+  assert.equal(lines, "[0:10] (REVIEWER) I left the village.\n[0:12] I never went back.\n[0:15] (GAME TEXT) Ha, that's sad.\n[0:20] Press the lever.");
+});
+test("the request explains reading aloud, and the shared text labels a game quote", () => {
+  const { prompt } = X.exegesisPrompt({ title: "", mode: "full", style: "dev", length: "short", notes: "", who_for: "", segments: [], markers: [], points: [] });
+  assert.match(prompt, /reads the game's dialogue/); assert.match(prompt, /"game_text"/);
+  const md = X.reviewMarkdown("G", "", "", "", [{ label: "Story", prose: "", notes: [{ time: 1, text: "Funny", quote: "Boo.", shot: null, game: true }] }]);
+  assert.match(md, /Funny — from the game: \*"Boo\."\*/);
+});

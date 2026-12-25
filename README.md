@@ -10,15 +10,16 @@ Nothing to install, no account. Your video never leaves your computer.
 
 Recording with OBS? The profile in [`obs-profile/`](obs-profile/) puts your voice on its own track, which gives a cleaner transcript. It is optional.
 
-1. **Get the words.** Drop in a recording, a stream VOD or just the audio, then press **Write the transcript**. It is free and runs on your computer. If you already have a transcript, drop that in instead: .srt, .vtt, .txt, or the .json file from Deepgram. **Export SRT** gives you subtitles.
-2. **Let Claude sort it.** Press **Fill my review**. Claude reads the whole transcript, sorts the moments into buckets with times and quotes, drafts each section, picks clips and lists words that look misheard. No API key: copy, paste into Claude (or any AI chat), paste the answer back. With an API key in **Settings** it takes one press.
-3. **Check it.** Read each section and press **Looks right**. Sharing stays locked until you do. Quotes always come from your transcript, not from the AI. A misheard word only changes if you accept it. Only you set the score.
-4. **Share it**:
-   - Clips as **Original** (lossless cut), **Discord** (≤19 MB), **4chan** (≤4 MB silent WebM) or **Socials** (16:9 + 9:16 + 1:1). Pick **Clean** to export clips with game audio only (needs a separate game track).
-   - The review as **review.md** (plain Markdown with your field notes — use your own formatting anywhere), a standalone **HTML page**, a **review-site .zip** (every review as HTML + review.md with screenshots, plus an index; upload it anywhere), or an **itch.io comment**.
-   - Transcript (.srt) and YouTube chapters.
+1. **Drop in your recording** (a video, a stream VOD or just the audio) and press **Make my review**. The app first turns your talking into text, free and on your own computer. Already have a transcript? Drop that in instead: .srt, .vtt, .txt, or the .json file from Deepgram.
+2. **Claude writes the first draft.** It writes every section from what you said, with times and quotes, and suggests clips, chapters and words that look misheard. No API key: you copy one message into Claude (or any AI chat) and paste the answer back. With an API key in **Settings**, step 2 runs by itself.
+3. **Make it yours.** Click any text to change it, move or delete a moment, or add your own. Highlighted text is Claude's and not checked yet. Press **Looks right** when a section is good. Sharing unlocks when everything is checked. Filling the review again never replaces text you edited. Only you set the score.
+4. **Share it** as a web page, plain text, an itch.io comment, or a .zip with your screenshots. Save clips in full quality or sized for Discord, 4chan or social media. Copy the chapters for YouTube.
 
-Your sessions, points and screenshots are saved in the browser automatically. **Library** lists them, runs the demo-day queue (**Work next →**) and exports/imports project files as backups.
+### Reading the game's dialogue aloud
+
+You can read dialogue out loud while you play. Claude works out which lines are the game's words and keeps them out of your opinions. The **Transcript** tab marks those lines as "Game text" and can hide them. If one is wrong, press **My words** or **Game text** on that line. Your choice wins, also when you fill the review again. A moment that quotes the game says "From the game".
+
+Everything is saved in your browser. **Library** lists your reviews, lets you line up several recordings, and saves project files as backups.
 
 ### Install as an app
 
@@ -49,6 +50,8 @@ npm run build:artifact # dist-artifact/aggy-exegesis.html — Claude Artifact
 ```
 
 Pushing to `main` tests, builds and publishes `dist/` to the `gh-pages` branch (`.github/workflows/pages.yml`), which GitHub Pages serves. If the site doesn't appear, set **Settings → Pages → Deploy from a branch → `gh-pages` / root** once.
+
+Design: colours, type and shapes are in `src/tokens.css`; the rules are at the top of `DESIGN.md`.
 
 Layout: pure, tested logic in `src/points.ts` (buckets), `src/review.ts` (draft guardrails + review page), `src/exegesis.ts` (the AI prompt/parse), `src/providers.ts` (provider tables + response parsers + track roles), `src/library.ts` (sessions + queue), `src/publish.ts` (site index, slugs, itch comment), `src/clip.ts` (Compression Protocol presets), `src/transcript.ts`, `src/zip.ts`. Browser glue in `src/main.ts`, `src/media.ts` (Mediabunny), `src/store.ts` (IndexedDB), `src/local-whisper.ts` + `src/whisper.worker.ts` (transformers.js).
 

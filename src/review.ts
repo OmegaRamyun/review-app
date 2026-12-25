@@ -7,6 +7,8 @@ export interface SectionText {
   prose: string;
   /** true = this prose came from the AI draft and the user has not signed it off yet. */
   draft: boolean;
+  /** The reviewer changed the AI's text, so filling again must not replace it. */
+  edited?: boolean;
 }
 
 export interface ReviewFile {
@@ -23,6 +25,8 @@ export interface ReviewFile {
   url: string;
   /** Paste-ready Itch comment (user-editable; never posted by the app). */
   itch_comment: string;
+  /** The verdict line or "who it's for" came from the AI and is not checked yet. */
+  ai_head?: boolean;
 }
 
 export function emptyReview(): ReviewFile {
@@ -39,7 +43,7 @@ export function parseReview(json: string | null): ReviewFile {
   const sections: Record<string, SectionText> = {};
   if (raw.sections && typeof raw.sections === "object") {
     for (const [k, v] of Object.entries(raw.sections)) {
-      if (v && typeof v === "object") sections[k] = { prose: str(v.prose), draft: v.draft === true };
+      if (v && typeof v === "object") sections[k] = { prose: str(v.prose), draft: v.draft === true, ...(v.edited === true ? { edited: true } : {}) };
     }
   }
   const ps = raw.publish_state;
@@ -48,7 +52,7 @@ export function parseReview(json: string | null): ReviewFile {
     publish_state: ps === "exported" || ps === "published" ? ps : "draft",
     slug: /^[a-z0-9][a-z0-9-]{0,63}$/.test(str(raw.slug)) ? str(raw.slug) : "",
     url: /^https?:\/\//.test(str(raw.url)) ? str(raw.url) : "",
-    itch_comment: str(raw.itch_comment),
+    itch_comment: str(raw.itch_comment), ...(raw.ai_head === true ? { ai_head: true } : {}),
   };
 }
 
@@ -148,7 +152,7 @@ export function applyDraft(review: ReviewFile, drafted: Record<string, string>):
   const filled: string[] = [], kept: string[] = [];
   for (const [b, prose] of Object.entries(drafted)) {
     const cur = review.sections[b];
-    if (cur && cur.prose.trim() && !cur.draft) {
+    if (cur && cur.prose.trim() && (!cur.draft || cur.edited)) {
       kept.push(b);
       continue;
     }
@@ -167,6 +171,8 @@ export interface PageInput {
   points: readonly Point[];
   /** Screenshot file name → URL (blob URL in the preview, relative path on export). */
   shotUrl: (name: string) => string | null;
+  /** True when a point quotes the game rather than the reviewer. */
+  fromGame?: (p: Point) => boolean;
   /** ISO date shown in the footer. */
   date: string;
 }
@@ -257,7 +263,7 @@ export function renderPage(input: PageInput): string {
     const notes = pointsIn(input.points, b).map((p) => {
       const url = p.screenshot ? input.shotUrl(p.screenshot) : null;
       const fig = url ? `<figure><img src="${esc(url)}" alt="${esc(label)} screenshot at ${fmtStamp(p.shot_time ?? p.time)}" loading="lazy"><figcaption>[${fmtStamp(p.shot_time ?? p.time)}]</figcaption></figure>` : "";
-      const said = p.quote.trim() ? ` <q>${esc(p.quote.trim())}</q>` : "";
+      const said = p.quote.trim() ? `${input.fromGame?.(p) ? " From the game:" : ""} <q>${esc(p.quote.trim())}</q>` : "";
       return `<div class="note"><time>[${fmtStamp(p.time)}]</time> ${esc(p.text.trim())}${said}${fig}</div>`;
     }).join("\n");
     const prose = s?.prose.trim() ? `<div class="prose${s.draft ? " draft" : ""}">${paragraphs(s.prose)}</div>` : "";

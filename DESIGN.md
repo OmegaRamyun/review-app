@@ -1,3 +1,19 @@
+# Design language
+
+Shared by Aggy Exegesis, Compression Protocol and (next) Cabal. The values are in `src/tokens.css`.
+To bring another app in: keep every token name, keep type, shape and motion, and change only the hue.
+
+- **Colour.** Tonal surfaces, one hue per app, light and dark from the system setting. Pink for Exegesis and Compression Protocol, ember for Cabal.
+- **Type.** Google Sans Flex for controls. A second face only where the app has something to read: Literata for the review and the transcript here. Three sizes in the interface (1.25, 1, 0.875rem) plus one display size per screen. Sentence case everywhere.
+- **Buttons.** One filled button per screen: the next step. Tonal means "approve". Everything else is outlined. Delete is plain red text and always has Undo.
+- **Shape.** 28px for panels, 16px for blocks, 12px for fields, full pills for buttons. Lists use a thin line, not a card per item.
+- **The glow** (magenta, pink, peach) means "working" and appears at no other time.
+- **AI text stays highlighted until a person checks it.** This is the one loud thing on the page.
+- **Words.** Plain verbs. A button says what happens. Nothing about file formats, keys or models unless the person opens Settings.
+- **Text looks like text until you touch it.** Fields inside a document have no box until hover or focus.
+
+---
+
 > **Update (Aggy Exegesis merge):** this sketch describes the original Tauri desktop design. The app is now
 > **Aggy Exegesis**: a static web app / installable PWA plus a single-file Claude Artifact build, merged with the
 > single-file review tool (3Cs + Good/Bad/Ugly AI draft, multi-track OBS audio roles, Clean clips). The bucket

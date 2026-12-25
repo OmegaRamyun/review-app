@@ -84,7 +84,7 @@ export function deriveStatus(s: Pick<SessionSummary, "points" | "review" | "tran
   if (review && (points || hasProse)) {
     const buckets = sectionBuckets(mode, pts, review);
     const written = buckets.every((b) => (review.sections[b]?.prose ?? "").trim() !== "");
-    if (written && review.verdict.trim() && !unreviewedDrafts(review, buckets, pts).length) return { status: "review done", points };
+    if (written && review.verdict.trim() && !review.ai_head && !unreviewedDrafts(review, buckets, pts).length) return { status: "review done", points };
   }
   if (hasProse) return { status: "drafted", points };
   if (points) return { status: "points pinned", points };
@@ -168,11 +168,4 @@ export function newSessionId(path: string, now: Date, taken: ReadonlySet<string>
     const id = `${base.slice(0, 64 - String(n).length - 1)}-${n}`;
     if (!taken.has(id)) return id;
   }
-}
-
-export function fmtDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
