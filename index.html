@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Aggy Exegesis</title>
+<meta name="description" content="Turn a gameplay recording with your commentary into a transcript, clips and a 3Cs review draft.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#191113" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fff8f8" media="(prefers-color-scheme: light)">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <script type="module" crossorigin src="./assets/index-xxBMPiMy.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BIfQ68z6.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="brand"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><defs><linearGradient id="brandEnergy" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0337c"/><stop offset=".5" stop-color="#ff6fae"/><stop offset="1" stop-color="#ffb48a"/></linearGradient></defs><rect x="3" y="5" width="26" height="17" rx="3" fill="#e0337c" fill-opacity=".55"/><circle class="ovl" cx="16" cy="13.5" r="6.5" fill="#ffb48a" fill-opacity=".75"/><path d="M8 5v17M24 5v17M3 11h5M3 16h5M24 11h5M24 16h5" stroke="url(#brandEnergy)" stroke-width="2.2"/><rect x="3" y="5" width="26" height="17" rx="3" stroke="url(#brandEnergy)" stroke-width="2.2"/><path d="M10 27l3-5h9l-3 5z" fill="url(#brandEnergy)"/></svg><span>Aggy Exegesis</span></div>
+    <span id="modeChip" class="chip"><i></i><span id="modeTxt">Starting…</span></span>
+    <div class="grow"></div>
+    <button id="nextBtn" class="btn primary" type="button" hidden>Next recording</button>
+    <button id="libBtn" class="btn" type="button">Library<span class="n" id="nLib"></span></button>
+    <button id="installBtn" class="btn primary" type="button" hidden>Install as app</button>
+    <button id="permBtn" class="btn primary" type="button" hidden>Allow file &amp; command access</button>
+    <button id="tourBtn" class="btn" type="button">Guide</button>
+    <button id="kbBtn" class="btn" type="button" aria-expanded="false" aria-controls="kbPop">Shortcuts</button>
+    <button id="setBtn" class="btn" type="button">Settings</button>
+    <div id="kbPop" class="pop" hidden role="dialog" aria-label="Keyboard shortcuts">
+      <h3>Keyboard shortcuts</h3>
+      <dl>
+        <dt><kbd>Space</kbd></dt><dd>Play / pause</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Jump 5 seconds (with Shift, 1 second)</dd>
+        <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>One frame at a time, while paused</dd>
+        <dt><kbd>1</kbd> to <kbd>4</kbd></dt><dd>Save the last few seconds as a clip</dd>
+        <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Set where a clip starts and ends</dd>
+        <dt><kbd>C</kbd></dt><dd>Save that clip</dd>
+        <dt><kbd>P</kbd></dt><dd>Add this moment to the review</dd>
+        <dt><kbd>M</kbd></dt><dd>Leave a note for Claude here</dd>
+      </dl>
+    </div>
+  </header>
+  <div id="notice" class="notice" hidden><span id="noticeTxt"></span><button id="noticeBtn" class="btn sm" type="button" hidden></button></div>
+
+  <section id="empty">
+    <div id="drop" tabindex="0" role="button" aria-label="Choose a recording or drop it here">
+      <h1>Offer thy playthrough, anon.</h1>
+      <p>Drop in a recording, a stream VOD, or just the audio.</p>
+      <p><button id="pickBtn" class="btn primary big" type="button">Choose file</button></p>
+      <p class="muted small">Your video stays on your computer.</p>
+    </div>
+    <ol class="stepstrip">
+      <li><b>1</b><span>Drop in your recording</span></li>
+      <li><b>2</b><span>Claude writes the review from what you said</span></li>
+      <li><b>3</b><span>Edit it and share it</span></li>
+    </ol>
+    <details id="obsCard" class="card obs-details">
+      <summary>Recording with OBS? Get the ready-made setup</summary>
+      <p class="muted small">It puts your voice on its own track, so the transcript is cleaner. Optional.</p>
+      <a href="./obs-profile.zip" id="obsZipFront" class="btn sm primary" download>Download OBS profile (.zip)</a>
+      <ol>
+        <li><b>Import the zip:</b> unzip it, then in OBS go to <b>Profile → Import</b> (pick the <code>Aggy Exegesis</code> folder with <code>basic.ini</code>) and <b>Scene Collection → Import</b> (pick <code>Aggy Exegesis.json</code>).</li>
+        <li><b>Recommended: use your graphics card.</b> The profile records with x264 on your CPU, so it works on every computer. If your game stutters while recording, go to <b>Settings → Output → Recording → Video Encoder</b> and pick your card's encoder: <b>NVENC</b> (NVIDIA), <b>AMD HW H.264</b> (AMD), <b>QuickSync</b> (Intel) or <b>Apple VT</b> (Mac). Set Rate Control to <b>CQP 20</b>, keyframe interval <b>2 s</b>, B-frames <b>0</b>.</li>
+        <li><b>Or set it up by hand:</b> Output Mode <b>Advanced</b> → tick Audio Tracks <b>1, 2, 3</b>; Advanced Audio Properties → Mic on <b>1 + 2</b>, Desktop/Game on <b>1 + 3</b>; record <b>MKV</b> and tick <b>Settings → Advanced → Recording → Automatically remux to MP4</b>.</li>
+        <li>Drop the resulting <b>.mp4</b> into this window (the .mkv stays as your crash backup).</li>
+      </ol>
+    </details>
+    <div id="recent" class="card" hidden>
+      <div class="row"><b>Continue where you left off</b><div class="grow"></div><button id="recentAll" class="btn sm" type="button">See all</button></div>
+      <div id="recentList" class="list"></div>
+    </div>
+  </section>
+
+  <main id="main" hidden>
+    <div id="left" class="col">
+      <div class="card fileinfo">
+        <span class="name" id="fName"></span>
+        <span class="muted mono" id="fMeta"></span>
+        <button id="changeBtn" class="btn sm" type="button">Open another file</button>
+      </div>
+      <div id="remuxBanner" class="banner" hidden>
+        <b>This video can't play here yet.</b>
+        <span class="muted">Make a copy that plays. It keeps full quality, and very large files may be slow. Everything else works without it.</span>
+        <div class="row"><button id="remuxBtn" class="btn primary" type="button">Make it playable</button><span id="remuxPct" class="mono muted"></span></div>
+      </div>
+      <div id="audioNote" class="card row" hidden>
+        <span class="grow">Audio only. Add the video when you want clips or screenshots.</span>
+        <button id="addVideoBtn" class="btn sm" type="button">Add the video</button>
+      </div>
+      <section id="guide" class="card" aria-label="What to do next">
+        <ol class="steps" id="steps">
+          <li data-s="1"><i></i>Transcript</li>
+          <li data-s="2"><i></i>Claude</li>
+          <li data-s="3"><i></i>Your edit</li>
+        </ol>
+        <h2 id="gTitle"></h2>
+        <p id="gText" class="muted"></p>
+        <div class="row" id="gQual">
+          <label for="gModel" class="lbl">Quality</label><select id="gModel"></select>
+          <span id="gModelState" class="small muted"></span>
+          <button id="gDownload" class="btn sm" type="button">Download now</button>
+        </div>
+        <div class="row">
+          <button id="goBtn" class="btn primary big" type="button">Make my review</button>
+          <button id="fillBtn" class="btn primary big" type="button">Fill my review</button>
+          <button id="checkBtn" class="btn primary big" type="button">Check my review</button>
+          <button id="cancelBtn" class="btn warnbtn" type="button" hidden>Cancel</button>
+          <button id="trImport2" class="btn" type="button">I already have a transcript</button>
+          <button id="fixBtn" class="btn" type="button">Fix misheard words</button>
+          <button id="againBtn" class="btn" type="button">Fill it again</button>
+        </div>
+        <div id="whyNot" class="why" hidden></div>
+        <div class="bar" id="gBar"><div id="barFill"></div></div>
+        <div id="statusTxt" class="muted" role="status" aria-live="polite">Ready.</div>
+        <details id="gMore" class="obs-details">
+          <summary>Options</summary>
+          <div class="field"><span class="lbl" id="modeLbl">Kind of review</span>
+            <div class="seg3" role="group" aria-labelledby="modeLbl" id="modeSeg">
+              <button type="button" data-mode="full" aria-pressed="true">Full review</button>
+              <button type="button" data-mode="rapid" aria-pressed="false">Quick take</button>
+            </div></div>
+          <div class="row">
+            <div class="field" style="flex:1 1 200px"><label for="sStyle">Written as</label><select id="sStyle"><option value="dev">Feedback for the developer</option><option value="consumer">Review for players</option><option value="playtest">Playtest report</option></select></div>
+            <div class="field" style="flex:1 1 200px"><label for="sLength">Length</label><select id="sLength"><option value="short">Short</option><option value="standard">Standard</option><option value="long">Long</option></select></div>
+          </div>
+          <div class="field"><label for="notes">Anything Claude should know</label><textarea id="notes" rows="2" placeholder="Played on controller, build 0.3"></textarea></div>
+          <div class="row">
+            <div class="field" style="flex:1 1 200px"><label for="audioTrack">Track with your voice</label><select id="audioTrack"></select></div>
+            <div class="field" style="flex:1 1 200px"><label for="qProv">Write the transcript with</label><select id="qProv"></select></div>
+          </div>
+          <button id="redoBtn" class="btn sm" type="button">Write the transcript again</button>
+          <div id="tracksPanel" hidden>
+            <div class="row"><b>Audio tracks</b><div class="grow"></div><button id="obsBtn" class="btn sm" type="button" aria-expanded="false" aria-controls="obsPop">Help</button></div>
+            <div id="roleList"></div>
+            <div id="obsPop" class="helpbox" hidden>
+              <p style="margin:0 0 6px"><b>Record your voice on its own track</b> so transcripts are clean and clips can be exported without your commentary.</p>
+              <ol style="margin:0;padding-left:18px">
+                <li>Settings → Output → Output Mode: <b>Advanced</b> → Recording tab → tick Audio Tracks <b>1, 2 and 3</b>.</li>
+                <li>Edit → Advanced Audio Properties (cog in the Audio Mixer) → Mic/Aux: tracks <b>1 + 2</b> only. Desktop Audio / game capture: tracks <b>1 + 3</b> only.</li>
+                <li>Keep recording to <b>MKV</b> (safe if OBS crashes) and tick Settings → Advanced → Recording → <b>"Automatically remux to MP4"</b>. The MP4 keeps all tracks and plays everywhere.</li>
+                <li>Optional: name the tracks under Settings → Output → Audio (Track 1 "Mixed", 2 "Mic", 3 "Game") so this app labels them for you.</li>
+              </ol>
+              <p style="margin:6px 0 0"><a href="./obs-profile.zip" id="obsZip" download>Download a ready-made OBS profile</a> (Profile → Import in OBS).</p>
+            </div>
+          </div>
+        </details>
+      </section>
+      <div class="vwrap"><video id="video" playsinline preload="metadata"></video></div>
+      <div id="markerBar" class="card" hidden>
+        <label for="markerNote" class="lbl">Note for Claude at <span id="markerAt" class="mono"></span></label>
+        <input id="markerNote" type="text" placeholder="What should Claude know about this moment?" autocomplete="off">
+        <button id="markerSave" class="btn primary sm" type="button">Add</button>
+        <button id="markerCancel" class="btn sm" type="button">Cancel</button>
+      </div>
+      <div class="ctl">
+        <button id="playBtn" class="btn" type="button" aria-label="Play or pause" style="min-width:76px">Play</button>
+        <span class="mono"><span id="tNow">0:00</span> / <span id="tTot">0:00</span></span>
+        <button id="pinBtn" class="btn sm" type="button" title="Add this moment to the review (P)">Add moment <kbd>P</kbd></button>
+        <div class="grow"></div>
+        <label for="listen" class="lbl" id="listenLbl" hidden>Listen</label>
+        <select id="listen" hidden><option value="mixed">Mixed</option><option value="game">Game</option><option value="voice">Voice</option></select>
+        <label for="speed" class="lbl">Speed</label>
+        <select id="speed"><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+      </div>
+      <div id="tlwrap"><canvas id="tl" aria-label="Timeline: click or drag to seek" role="slider" tabindex="0"></canvas></div>
+      <details class="card" id="clipCard">
+        <summary>Cut a clip by hand</summary>
+        <div class="clipbar" id="clipbar"></div>
+        <div class="row">
+          <button id="inBtn" class="btn sm" type="button">Set start</button>
+          <button id="outBtn" class="btn sm" type="button">Set end</button>
+          <span class="muted" id="rangeTxt"></span>
+          <button id="saveRange" class="btn sm" type="button">Save clip</button>
+        </div>
+        <div class="row" id="audioSegRow"><span class="lbl" id="audLbl">Sound</span>
+          <div class="seg3" role="group" aria-labelledby="audLbl" id="audioSeg">
+            <button type="button" id="aud-clean" data-m="clean" aria-pressed="false">Game only</button>
+            <button type="button" id="aud-commentary" data-m="commentary" aria-pressed="false">Game and voice</button>
+            <button type="button" id="aud-all" data-m="all" aria-pressed="false">Every track</button>
+          </div></div>
+      </details>
+    </div>
+
+    <aside id="right">
+      <div class="tabs" role="tablist" aria-label="Panels">
+        <button id="tabR" role="tab" aria-selected="false" aria-controls="pR" data-tab="R">Review<span class="n" id="nR"></span></button>
+        <button id="tabC" role="tab" aria-selected="false" aria-controls="pC" data-tab="C">Clips<span class="n" id="nC"></span></button>
+        <button id="tabT" role="tab" aria-selected="true" aria-controls="pT" data-tab="T">Transcript<span class="n" id="nT"></span></button>
+        <button id="tabM" role="tab" aria-selected="false" aria-controls="pM" data-tab="M">Chapters<span class="n" id="nM"></span></button>
+      </div>
+      <div id="pT" class="panel" role="tabpanel" aria-labelledby="tabT">
+        <div class="row">
+          <input id="trSearch" type="text" placeholder="Search transcript" aria-label="Search transcript" style="flex:1 1 140px" autocomplete="off">
+          <button id="trImport" class="btn sm" type="button">Replace</button>
+          <button id="trSrt" class="btn sm" type="button">Save subtitles (.srt)</button>
+          <button id="trCopy" class="btn sm" type="button">Copy</button>
+          <input id="trFile" type="file" accept=".srt,.vtt,.txt,.json,text/plain,application/json" hidden>
+        </div>
+        <div id="fixBox" class="fixbox" hidden></div>
+        <div id="gameRow" class="row small" hidden><span id="gameTxt" class="grow"></span><button id="gameHide" class="btn sm" type="button">Hide them</button></div>
+        <div class="row small"><label for="pinTo" class="lbl">Add lines to</label><select id="pinTo" style="width:auto;flex:1 1 160px"></select></div>
+        <div id="segList" class="scroller"></div>
+        <div class="muted small">Click a time to jump there. Double-click text to fix it.</div>
+      </div>
+      <div id="pR" class="panel" role="tabpanel" aria-labelledby="tabR" hidden>
+        <div class="scroller rv">
+          <div id="headCard" class="rvhead">
+            <label class="sr" for="gameTitle">Game title</label><input id="gameTitle" class="doc-title" type="text" autocomplete="off" placeholder="Game title">
+            <label class="sr" for="verdict">Your one-line verdict</label><input id="verdict" class="doc-lede" type="text" autocomplete="off" placeholder="Your verdict in one line">
+            <div class="rvmeta">
+              <div class="field"><label for="whoFor">Who it's for</label><input id="whoFor" type="text" autocomplete="off" placeholder="Fans of tight platformers"></div>
+              <div class="field" id="scoreField"><label for="score">Your score</label><input id="score" type="text" autocomplete="off" placeholder="Optional"></div>
+              <div class="field"><label for="event">Event</label><input id="event" type="text" autocomplete="off" placeholder="Optional"></div>
+            </div>
+            <div class="row" id="headCheck" hidden><span class="unchecked">Claude wrote the title, verdict and who it's for</span><button id="signHead" class="btn sm tonal" type="button">Looks right</button></div>
+          </div>
+          <div class="row" id="draftRow">
+            <button id="draftBtn" class="btn primary big" type="button">Fill my review</button>
+            <span class="muted small" id="draftInfo"></span>
+          </div>
+          <div id="draftWhy" class="why" hidden></div>
+          <div id="draftBanner" class="row" hidden>
+            <span id="draftBannerTxt" class="grow"></span><button id="signAll" class="btn sm" type="button">Mark all as checked</button>
+          </div>
+          <div id="secList"></div>
+          <label class="sr" for="addSec">Add a section</label><select id="addSec"></select>
+          <div id="exportCard">
+            <h3>Share it</h3>
+            <div class="row" style="margin-top:6px">
+              <button id="pvBtn" class="btn" type="button">Preview</button>
+              <button id="dlHtml" class="btn primary" type="button">Web page (.html)</button>
+              <button id="dlMd" class="btn" type="button">Text (.md)</button>
+              <button id="dlZip" class="btn" type="button">Page with screenshots (.zip)</button>
+            </div>
+            <div class="row" style="margin-top:6px">
+              <button id="cpItch" class="btn" type="button">Copy as an itch.io comment</button>
+              <button id="cpMd" class="btn" type="button">Copy as text</button>
+            </div>
+            <div id="exportWhy" class="why" hidden></div>
+          </div>
+        </div>
+      </div>
+      <div id="pC" class="panel" role="tabpanel" aria-labelledby="tabC" hidden>
+        <div class="row"><button id="saveAll" class="btn sm" type="button">Save all clips</button><span class="muted small" id="clipDest"></span></div>
+        <div id="clipList" class="scroller list"></div>
+      </div>
+      <div id="pM" class="panel" role="tabpanel" aria-labelledby="tabM" hidden>
+        <div id="mkList" class="scroller list"></div>
+        <div class="row"><button id="chAdd" class="btn sm" type="button">Add a chapter here</button><button id="ytCopy" class="btn sm" type="button">Copy for YouTube</button><button id="mkSave" class="btn sm" type="button">Save as text</button></div>
+      </div>
+    </aside>
+  </main>
+
+  <div id="library" class="drawer" hidden>
+    <div class="drawerPanel" role="dialog" aria-modal="true" aria-labelledby="libTitle">
+      <div class="row"><h2 id="libTitle">Library</h2><div class="grow"></div><button id="libClose" class="btn" type="button">Done</button></div>
+      <div class="row">
+        <button id="libAdd" class="btn primary" type="button">Add recordings</button>
+        <button id="libImport" class="btn" type="button">Open a project file</button>
+        <button id="libExport" class="btn" type="button">Save this project</button>
+        <input id="projFile" type="file" accept=".json,application/json" hidden>
+      </div>
+      <section id="queueSec">
+        <h3>Up next</h3>
+        <div id="queueList" class="list"></div>
+      </section>
+      <section>
+        <h3>All reviews</h3>
+        <input id="libSearch" type="text" placeholder="Search by game or event" aria-label="Search sessions" autocomplete="off">
+        <div id="libList" class="list" style="margin-top:8px"></div>
+      </section>
+      <p class="muted small">Everything is saved in this browser. Your browser asks for the recording again after a reload. Save a project to keep a backup or move it to another computer.</p>
+    </div>
+  </div>
+
+  <div id="preview" class="drawer" hidden>
+    <div class="drawerPanel wide" role="dialog" aria-modal="true" aria-label="Review page preview">
+      <div class="row"><h2>Preview</h2><div class="grow"></div><button id="pvClose" class="btn" type="button">Close</button></div>
+      <iframe id="pvFrame" title="Review page preview" sandbox=""></iframe>
+    </div>
+  </div>
+
+  <div id="settings" class="drawer" hidden>
+    <div class="drawerPanel" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+      <div class="row"><h2 id="setTitle">Settings</h2><div class="grow"></div><button id="setClose" class="btn" type="button">Done</button></div>
+      <div class="helpbox" id="setNote"></div>
+      <fieldset><legend>Review</legend>
+        <div class="field"><label for="sRProv">Fill the review with</label><select id="sRProv"></select><span class="muted small" id="rNote"></span></div>
+        <div class="field" id="rowRBase"><label for="sRBase">Base URL</label><input id="sRBase" type="url" autocomplete="off"></div>
+        <div class="field" id="rowRKey"><label for="sRKey">API key <a id="rKeyLink" target="_blank" rel="noopener" hidden>Get a key</a></label>
+          <div class="row" style="flex-wrap:nowrap"><input id="sRKey" type="password" autocomplete="off" spellcheck="false"><button id="sRKeyShow" class="btn sm" type="button" aria-pressed="false">Show</button></div></div>
+        <div class="field" id="rowRModel"><label for="sRModel">Model</label><input id="sRModel" type="text" autocomplete="off"><span class="muted small">Change this only if the service says the model doesn't exist.</span></div>
+        <div class="field"><label for="sSite">Your review site, for the itch.io comment</label><input id="sSite" type="url" placeholder="https://you.github.io/reviews" autocomplete="off"></div>
+      </fieldset>
+      <fieldset><legend>Transcript</legend>
+        <div class="field"><label for="sTProv">Write the transcript with</label><select id="sTProv"></select><span class="muted small" id="tPrice"></span></div>
+        <div id="browserBox" class="field">
+          <label for="sBModel">Quality</label><select id="sBModel"></select>
+          <div class="helpbox" id="hwNote"></div>
+        </div>
+        <div class="field" id="rowTUrl"><label for="sTUrl">Endpoint URL (OpenAI-compatible transcription)</label><input id="sTUrl" type="url" placeholder="https://…/v1/audio/transcriptions" autocomplete="off"></div>
+        <div class="field" id="rowTKey"><label for="sTKey">API key <a id="tKeyLink" target="_blank" rel="noopener" hidden>Get a key</a></label>
+          <div class="row" style="flex-wrap:nowrap"><input id="sTKey" type="password" autocomplete="off" spellcheck="false"><button id="sTKeyShow" class="btn sm" type="button" aria-pressed="false">Show</button></div>
+          <div class="muted small" id="tKeyHint" hidden>Deepgram calls this the key's “Secret”. It shows it once, when you create the key. If transcribing fails here, run the file on Deepgram's site and import the .json it gives you.</div></div>
+        <div class="grid2">
+          <div class="field" id="rowTModel"><label for="sTModel">Model</label><input id="sTModel" type="text" autocomplete="off"></div>
+          <div class="field"><label for="sTLang">Language</label><input id="sTLang" type="text" autocomplete="off" placeholder="Automatic, or e.g. en"></div>
+        </div>
+        <div id="localBox" class="field">
+          <label for="sLocalPreset">Whisper command preset</label>
+          <div class="row"><select id="sLocalPreset" style="flex:1 1 200px"><option value="">Custom</option><option value="wcpp">whisper.cpp</option><option value="fw">faster-whisper</option><option value="ow">OpenAI Whisper</option></select>
+          <div class="field" style="width:110px"><label for="sAudioFmt">Audio format</label><select id="sAudioFmt"><option value="wav">wav</option><option value="ogg">ogg</option></select></div></div>
+          <label for="sLocalCmd">Command template</label><textarea id="sLocalCmd" rows="3" spellcheck="false"></textarea>
+          <div class="helpbox">Placeholders: <code>{audio}</code>, <code>{outdir}</code>, <code>{outbase}</code>. The command must write an <code>.srt</code>. Install whisper.cpp (<code>whisper-cli</code> + a <code>ggml</code> model; needs wav), or <code>pip install whisper-ctranslate2</code> / <code>pip install openai-whisper</code> (both need ffmpeg).</div>
+        </div>
+      </fieldset>
+      <fieldset><legend>Clips</legend>
+        <div class="field"><span class="lbl">Quick clip lengths, in seconds</span>
+          <div class="grid4">
+            <input id="sP0" type="number" min="1" max="600" aria-label="First length"><input id="sP1" type="number" min="1" max="600" aria-label="Second length"><input id="sP2" type="number" min="1" max="600" aria-label="Third length"><input id="sP3" type="number" min="1" max="600" aria-label="Fourth length">
+          </div></div>
+        <div class="grid2">
+          <div class="field"><label for="sClipMode">Full quality clips</label><select id="sClipMode"><option value="lossless">Fast, may start a moment early</option><option value="accurate">Exact start, slower</option></select></div>
+          <div class="field"><label for="sBg">Social media shapes</label><select id="sBg"><option value="fit">Black bars</option><option value="fill">Crop to fill</option><option value="gradient">Gradient</option></select></div>
+        </div>
+      </fieldset>
+      <fieldset><legend>Saving files</legend>
+        <div id="saveWeb" class="field">
+          <span class="muted small" id="dirTxt"></span>
+          <div class="row"><button id="dirPick" class="btn sm" type="button">Save into a folder…</button><button id="dirClear" class="btn sm" type="button" hidden>Use normal downloads</button></div>
+        </div>
+        <div id="saveDesk" class="field"><label for="sOutDir">Output folder</label><input id="sOutDir" type="text" autocomplete="off"><span class="muted small">Each video gets its own folder with clips/, transcript.srt, review files and project.json.</span></div>
+      </fieldset>
+      <fieldset><legend>Your data</legend>
+        <div class="muted small">Your reviews are kept in this browser. Clearing site data deletes them, so save the ones that matter from the Library.</div>
+        <div class="row" id="wipeRow"><button id="wipeKeys" class="btn sm danger" type="button">Forget all API keys</button></div>
+      </fieldset>
+    </div>
+  </div>
+  <div id="chat" class="modal" hidden>
+    <div class="modalPanel" role="dialog" aria-modal="true" aria-labelledby="chatTitle">
+      <div class="row"><h2 id="chatTitle">Hand it to Claude</h2><div class="grow"></div><button id="chatClose" class="btn sm" type="button">Close</button></div>
+      <ol class="chat-steps">
+        <li>
+          <b>Copy your transcript with the instructions, and open Claude.</b>
+          <div class="row"><button id="chatCopy" class="btn primary" type="button">Copy and open Claude</button><button id="chatCopyOnly" class="btn sm" type="button">Just copy</button></div>
+        </li>
+        <li><b>Paste it there and send it.</b> <span class="muted">ChatGPT or Gemini work too.</span></li>
+        <li>
+          <label for="chatIn"><b>Copy the whole answer and paste it here.</b></label>
+          <textarea id="chatIn" rows="4" spellcheck="false" placeholder="Paste the answer here"></textarea>
+          <div id="chatErr" class="why" role="alert" hidden></div>
+          <div class="row"><button id="chatFill" class="btn primary" type="button" disabled>Fill my review</button></div>
+        </li>
+      </ol>
+      <p class="muted small" id="chatWarn" hidden></p>
+      <button id="chatKeys" class="btn sm" type="button">Have an API key? Skip the copying</button>
+    </div>
+  </div>
+  <div id="tour" class="modal" hidden>
+    <div class="modalPanel" role="dialog" aria-modal="true" aria-labelledby="tourTitle">
+      <div class="row">
+        <span id="tourStep" class="chip"><i></i><span id="tourStepTxt">Step 1 of 3</span></span>
+        <div class="grow"></div>
+        <button id="tourSkip" class="btn sm" type="button">Close</button>
+      </div>
+      <h2 id="tourTitle"></h2>
+      <div id="tourBody" class="tour-body"></div>
+      <div class="row tour-foot">
+        <div id="tourDots" class="tour-dots" aria-hidden="true"></div>
+        <div class="grow"></div>
+        <button id="tourPrev" class="btn" type="button">Back</button>
+        <button id="tourNext" class="btn primary" type="button">Next</button>
+      </div>
+    </div>
+  </div>
+  <div id="toasts" aria-live="polite"></div>
+  <input id="fileIn" type="file" accept="video/*,audio/*,.mkv,.mp4,.mov,.flv,.webm,.ts,.m4a,.aac,.mp3,.opus,.ogg,.wav,.flac" multiple hidden>
+</div>
+</body>
+</html>

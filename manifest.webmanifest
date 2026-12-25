@@ -1,0 +1,19 @@
+{
+  "name": "Aggy Exegesis",
+  "short_name": "Exegesis",
+  "description": "Turn a gameplay recording with your commentary into a transcript, clips and a 3Cs review draft.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0c0d11",
+  "theme_color": "#0c0d11",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "file_handlers": [
+    { "action": "./", "accept": { "video/*": [".mkv", ".mp4", ".mov", ".webm"] } }
+  ]
+}
