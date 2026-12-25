@@ -624,15 +624,17 @@ function renderMode() {
   }
   chip.hidden = !ARTIFACT; chip.className = "chip " + cls; $("modeTxt").textContent = txt;
 }
-$("permBtn").addEventListener("click", () => {
+/** Ask Claude for file access. Must start from a press. Never throws. */
+async function askAccess() {
   const d = P.desktop; if (!d) return;
-  const p = P.perm === "denied" ? d.permissions.manage() : d.permissions.request(["full-access"]);
-  Promise.resolve(p).then(async () => {
+  try {
+    await (P.perm === "denied" ? d.permissions.manage() : d.permissions.request(["full-access"]));
     try { P.desktop = ((await win.claude!.use("desktop")) as ClaudeDesktop | null) || d; } catch {}
     await refreshDesktop(); renderAll();
     if (hasFs()) toast("File access is on.", "ok");
-  }).catch((e) => toast(errText(e), "error"));
-});
+  } catch (e) { toast(errText(e), "error"); }
+}
+$("permBtn").addEventListener("click", () => void askAccess());
 $("installBtn").addEventListener("click", () => {
   if (!ARTIFACT) {
     if (!P.pwa) return;
@@ -2739,12 +2741,22 @@ function runGit(args: string[]) {
   });
 }
 const outLink = (href: string, text: string, cls = "") => el("a", { href, target: "_blank", rel: "noopener", text, class: cls });
-function showUpload(repo: Repo, done: boolean, reason = "", path = "") {
+/** Say what stops the one-press upload before any work is done, with the way to fix it. */
+function showCantUpload() {
+  const noAccess = needsAllow();
+  $("upInfo").replaceChildren(
+    el("p", { text: noAccess ? "Uploading needs file access, and Claude turns it off after every update of this app." : P.desktop ? "This version of the Claude app can't run Git, which uploading needs. Update the Claude app, then try again." : "Uploading only works in the Claude desktop app, with Exegesis open in its own window. This one is open in a browser or a chat." }),
+    el("div", { class: "row" }, noAccess ? el("button", { class: "btn sm tonal", type: "button", text: "Allow file access and upload", onclick: () => $("upPages").click() }) : null,
+      el("button", { class: "btn sm", type: "button", text: "Save the page and upload it by hand", onclick: () => uploadReview(true) })));
+  upFor = S.sid; $("upInfo").hidden = false; $("upInfo").scrollIntoView({ block: "nearest" });
+}
+function showUpload(repo: Repo, done: boolean, reason = "", path = "", said = "") {
   const url = reviewUrl(repoSite(repo), S.rv.slug), box = $("upInfo");
   const live = el("p", {}, done ? "Uploaded. In about a minute it's live at " : "In about a minute it's live at ", outLink(url, url.replace("https://", "")));
   const copy = el("button", { class: "btn sm", type: "button", text: "Copy link", onclick: () => copyText(url) });
   box.replaceChildren(...(done ? [live, copy] : [
     el("p", { text: `${reason ? reason + " " : ""}The page is saved on your computer as ${S.rv.slug}.html. Two steps are left:` }),
+    ...(said ? [el("details", {}, el("summary", { text: "What Git said" }), el("p", { class: "muted small", text: said }))] : []),
     el("ol", {}, el("li", {}, outLink(uploadPage(repo), "Open GitHub's upload page"), " and drag the file in."), el("li", { text: "Press Commit changes." })),
     live, ...(path.includes("/") ? [el("button", { class: "btn sm", type: "button", text: "Show the file", onclick: () => P.desktop!.shell.showItemInFolder(path) })] : []), copy]));
   upFor = S.sid; box.hidden = false; box.scrollIntoView({ block: "nearest" });
@@ -2755,15 +2767,20 @@ const WHY_NOT = {
   network: "GitHub couldn't be reached.",
   other: "The upload didn't go through.",
 } as const;
-$("upPages").addEventListener("click", () => {
+$("upPages").addEventListener("click", async () => {
+  if (exporting) return;
+  if (needsAllow()) await askAccess();
+  if (ARTIFACT && !canGit()) showCantUpload(); else uploadReview();
+});
+function uploadReview(byHand = false) {
   const repo = parseRepo(S.settings.repo);
   if (!repo || exportBlocker()) return;
   void withClips("upPages", async () => {
     $("upInfo").hidden = true;
     await markExported();
     const file = `${S.rv.slug}.html`, sid = S.sid;
-    let reason = needsAllow() ? "One-press uploading needs file access. Turn it on with the button at the top." : "";
-    if (canGit()) {
+    let reason = "", said = "";
+    if (!byHand && canGit()) {
       const { files, missing } = await pageFiles();
       $btn("upPages").textContent = "Uploading…";
       const dir = `${P.home}/.aggy-exegesis/upload/${repo.owner}-${repo.name}`;
@@ -2781,15 +2798,16 @@ $("upPages").addEventListener("click", () => {
         return missing;
       } catch (e) {
         console.warn("upload", e);
+        said = errText(e).slice(0, 600);
         reason = WHY_NOT[(e as { problem?: keyof typeof WHY_NOT }).problem ?? problemOf(errText(e))];
       }
     }
     const { html, missing } = await pageWithin(DRAG_LIMIT);
     const path = await saveOut(file, html, "text/html");
-    if (S.sid === sid) showUpload(repo, false, reason, path);
+    if (S.sid === sid) showUpload(repo, false, reason, path, said);
     return missing;
   });
-});
+}
 $("dlMd").addEventListener("click", async () => {
   if (exportBlocker()) return;
   await markExported();
