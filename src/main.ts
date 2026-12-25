@@ -267,6 +267,7 @@ const dirname = (p: string) => p.replace(/\/[^/]*$/, "");
 const errText = (e: unknown): string => {
   if (e && typeof e === "object") {
     const o = e as { message?: unknown; text?: unknown };
+    if (/"?full-access"?/.test(String(o.message))) return "Claude hasn't allowed this app to use files on your computer. Use the file access button at the top.";
     if (o.message) return String(o.message);
     if (o.text) return String(o.text);
   }
@@ -311,7 +312,11 @@ const S: AppState = {
   previewEnd: null, markerAt: null, sampleDenied: false, loaded: false, warnedClean: false, warnedStore: false, pendingOpen: null,
 };
 const P: PlatformState = { sample: null, dl: null, desktop: null, perm: "unavailable", install: null, os: "", home: "", ready: false, webgpu: null, pwa: null };
-const hasFs = () => !!(P.desktop && P.desktop.fs);
+/** In its own Claude window the file calls exist before they are allowed, so ask for the permission itself. */
+const hasFs = () => !!P.desktop?.fs && P.perm === "granted";
+/** Its own window, but the person hasn't allowed file access (Claude turns it off after every update). */
+const needsAllow = () => !!P.desktop?.fs && P.perm !== "granted";
+const NO_ACCESS = /full-access|^(EPERM|ENOTSUP)\b/;
 const fileCache = new Map<string, File>(); // session id → File (this page's lifetime only)
 let sessionsCache: SessionRecord[] = []; // last loaded session records (library)
 let queue: string[] = [];
@@ -360,11 +365,12 @@ function saveSettings() {
   clearTimeout(setTimer);
   setTimer = window.setTimeout(async () => {
     const json = JSON.stringify(S.settings, null, 2);
+    const kept = lsSet("rd:settings", json); // also here, so losing file access doesn't lose the settings
     if (hasFs()) {
       try { const p = expand(SETTINGS_PATH); await P.desktop!.fs!.mkdir(dirname(p), { recursive: true }); await P.desktop!.fs!.writeFile(p, json); return; }
-      catch (e) { toast("Couldn't save the settings file: " + errText(e), "error"); }
+      catch (e) { if (NO_ACCESS.test(String((e as Error)?.message))) void checkAccess(); else if (!kept) toast("Couldn't save the settings file: " + errText(e), "error"); }
     }
-    if (!lsSet("rd:settings", json)) toast("This browser blocked saving settings. They'll be forgotten when you close the tab.", "error");
+    if (!kept) toast("This browser blocked saving settings. They'll be forgotten when you close the tab.", "error");
   }, 300);
 }
 
@@ -476,9 +482,15 @@ async function saveOut(name: string, data: Blob | Uint8Array | string, mime?: st
   const flat = name.split("/").pop() || name;
   try {
     if (hasFs()) {
-      const path = await writeOut(name, blob, dirName);
-      if (!quiet) toast("Saved " + flat, "ok", { label: "Show in folder", fn: () => P.desktop!.shell.showItemInFolder(path) });
-      return path;
+      try {
+        const path = await writeOut(name, blob, dirName);
+        if (!quiet) toast("Saved " + flat, "ok", { label: "Show in folder", fn: () => P.desktop!.shell.showItemInFolder(path) });
+        return path;
+      } catch (e) {
+        // File access was turned off while the app was open: save it as a normal download below.
+        if (!NO_ACCESS.test(String((e as Error)?.message)) || !P.dl) throw e;
+        void checkAccess();
+      }
     }
     if (ARTIFACT) {
       if (!P.dl) throw new Error("saving files isn't available in this view");
@@ -524,6 +536,11 @@ async function initPlatform(bootReady: Promise<void>) {
     });
   }
   await refreshDesktop();
+  if (P.desktop?.fs) {
+    // Claude can answer "not known yet" while its window signs in, and the person can change it in Claude's own menu.
+    if (P.perm === "unavailable") for (const ms of [1500, 5000, 12000]) setTimeout(() => void checkAccess(), ms);
+    addEventListener("focus", () => void checkAccess());
+  }
   P.ready = true;
   void hasWebGPUCheck();
   renderAll();
@@ -534,13 +551,19 @@ async function hasWebGPUCheck() {
   try { const gpu = (navigator as NavigatorWithGpu).gpu; P.webgpu = !!gpu && !!(await gpu.requestAdapter()); } catch { P.webgpu = false; }
   renderHw(); renderSettingsFields();
 }
+/** Look again at whether file access is on, and redraw only if it changed. */
+async function checkAccess() {
+  const d = P.desktop; if (!d?.fs) return;
+  const now = await d.permissions.state("full-access").catch(() => "unavailable");
+  if (now !== P.perm) { await refreshDesktop(); renderAll(); }
+}
 async function refreshDesktop() {
   const d = P.desktop;
   if (d) {
     try { P.os = await d.os.platform(); } catch {}
     try { P.perm = await d.permissions.state("full-access"); } catch { P.perm = "unavailable"; }
     try { P.install = d.install ? await d.install.state() : null; } catch { P.install = null; }
-    if (d.fs) { try { P.home = norm(await d.os.homedir()); } catch {} }
+    if (hasFs()) { try { P.home = norm(await d.os.homedir()); } catch {} }
   }
   await loadSettings();
   renderMode(); renderSettingsFields(); renderClipbar();
@@ -582,10 +605,10 @@ function renderMode() {
     else if (P.desktop && P.perm === "denied") { txt = "No file access"; cls = "warn"; }
     else txt = "Inside Claude";
     $("permBtn").hidden = !(P.desktop && !hasFs() && (P.perm === "prompt" || P.perm === "denied"));
-    $("permBtn").textContent = P.perm === "denied" ? "Manage permissions" : "Allow file & command access";
+    $("permBtn").textContent = P.perm === "denied" ? "Turn on file access" : "Allow file access";
     $("installBtn").hidden = !(P.desktop && !hasFs() && P.install === "available");
     if (!hasFs() && !S.file && $("main").hidden)
-      setNotice("Inside Claude in a browser, writing a transcript needs the Claude desktop app. You can bring a transcript you already have, and Claude fills the review from it.");
+      setNotice(needsAllow() ? "Inside Claude, this app needs file access to write a transcript. Claude asks again after each update. Everything else works without it, and your saved reviews are still here." : "Inside Claude in a browser, writing a transcript needs the Claude desktop app. You can bring a transcript you already have, and Claude fills the review from it.");
     else if (hasFs() && ($("noticeTxt").textContent || "").startsWith("Inside Claude")) setNotice("");
   }
   chip.hidden = !ARTIFACT; chip.className = "chip " + cls; $("modeTxt").textContent = txt;
@@ -596,7 +619,7 @@ $("permBtn").addEventListener("click", () => {
   Promise.resolve(p).then(async () => {
     try { P.desktop = ((await win.claude!.use("desktop")) as ClaudeDesktop | null) || d; } catch {}
     await refreshDesktop(); renderAll();
-    if (hasFs()) toast("File & command access enabled.", "ok");
+    if (hasFs()) toast("File access is on.", "ok");
   }).catch((e) => toast(errText(e), "error"));
 });
 $("installBtn").addEventListener("click", () => {
@@ -675,7 +698,7 @@ async function tmpDir() {
   await P.desktop!.fs!.mkdir(t, { recursive: true });
   return t;
 }
-const useCurl = () => ARTIFACT && !!(P.desktop?.fs && P.desktop?.childProcess);
+const useCurl = () => ARTIFACT && hasFs() && !!P.desktop?.childProcess;
 type FormItem = [string, string | { blob: Blob; filename: string; type: string }];
 interface HttpOpts {
   url: string;
@@ -734,7 +757,8 @@ async function http({ url, method = "POST", headers = {}, json, form, body, cont
   try { r = await fetch(url, init); } catch (e) {
     if (isCancel(e)) throw new Error("Cancelled");
     const host = (() => { try { return new URL(url).host; } catch { return url; } })();
-    if (ARTIFACT) throw new Error("Inside Claude, online services only work from the Claude desktop app with file & command access. Install this page as an app there, or use your Claude account and imported subtitles.");
+    if (needsAllow()) throw new Error("Claude hasn't allowed this app to use files on your computer. Use the file access button at the top, then try again.");
+    if (ARTIFACT) throw new Error("Inside Claude, online services only work from the Claude desktop app with file access. Install this page as an app there, or use your Claude account and imported subtitles.");
     throw new Error(`Couldn't reach ${host} from the browser. Either your connection dropped or this provider doesn't accept requests from web pages. Try again, or pick another provider in Settings (Groq, OpenAI and Gemini work from the browser).`);
   }
   return { status: r.status, text: await r.text() };
@@ -1173,8 +1197,9 @@ function transcribeBlocker(): [string, string?, (() => void)?] | null {
   if (!S.file) return ["Pick the recording first.", "Pick file", () => { S.pendingOpen = S.sid; $("fileIn").click(); }];
   if (!S.tracks.length && S.duration) return ["This file has no audio track, so there's nothing to transcribe."];
   if (!tAvailable(s.tProv)) return [ARTIFACT ? "In-browser Whisper isn't available inside Claude. Pick another provider." : "The Whisper command option only works inside the Claude desktop app. Pick another provider.", "Settings", openSettings];
-  if (ARTIFACT && !hasFs()) return ["Inside Claude, transcription services need the Claude desktop app with file & command access. You can bring a transcript you already have instead."];
-  if (prov.kind === "local" && !hasFs()) return ["The Whisper command needs the Claude desktop app with file & command access."];
+  if (needsAllow()) return ["Writing a transcript needs file access. Use the file access button at the top, or bring a transcript you already have."];
+  if (ARTIFACT && !hasFs()) return ["Inside Claude, transcription services need the Claude desktop app with file access. You can bring a transcript you already have instead."];
+  if (prov.kind === "local" && !hasFs()) return ["The Whisper command needs the Claude desktop app with file access."];
   if (!prov.nokey && !prov.keyOptional && !tKey()) {
     const hint = ARTIFACT ? "" : ' Or pick "This computer", which is free and needs no key.';
     return [`Add your ${prov.short} API key in Settings first${prov.keyUrl ? " (there's a link next to the box)" : ""}.${hint}`, "Open Settings", openSettings];
@@ -1286,6 +1311,7 @@ function draftBlocker(): [string, string?, (() => void)?] | null {
     if (S.sampleDenied) return ["This page isn't allowed to use your Claude account.", ...byHand];
     return null;
   }
+  if (needsAllow()) return ["That service needs file access. Use the file access button at the top.", ...byHand];
   if (ARTIFACT && !hasFs()) return ["That service doesn't work inside Claude in a browser.", ...byHand];
   if (!rModel()) return ["Set a model for this review AI in Settings.", "Open Settings", openSettings];
   if (prov.kind === "oai" && !rBase()) return ["Set the base URL for this review AI in Settings.", "Open Settings", openSettings];
