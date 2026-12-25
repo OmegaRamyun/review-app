@@ -157,8 +157,8 @@ export const PAGE_TARGET = 15e6;
 /** From here on the page is slow on a phone, and the app says so. */
 export const PAGE_BIG = 20e6;
 export const WEB_AUDIO_KBPS = 96;
-/** How good the clips on a page are, best first. All clips of a page use the same step. Text in a game stays sharp on the last one. */
-export const WEB_STEPS: readonly { kbps: number; side: number }[] = [{ kbps: 1200, side: 1280 }, { kbps: 800, side: 1280 }, { kbps: 600, side: 960 }, { kbps: 450, side: 960 }];
+/** How good the clips on a page are, best first. All clips of a page use the same step. 540p is plenty: a clip is a small box on the page. Text in a game stays sharp on the last one. */
+export const WEB_STEPS: readonly { kbps: number; side: number }[] = [{ kbps: 900, side: 960 }, { kbps: 600, side: 960 }, { kbps: 450, side: 960 }];
 export const webSize = (seconds: number, step: number): number => seconds * (WEB_STEPS[step].kbps + WEB_AUDIO_KBPS) * 125;
 /**
  * The best step at which `seconds` of clips fit on the page beside its pictures. `had` is the step the clips

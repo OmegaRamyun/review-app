@@ -18,9 +18,9 @@ const setup = () => {
 };
 const parse = (o, v) => parseRead("```json\n" + JSON.stringify(v) + "\n```", o);
 
-test("the question holds the whole page and only what is said in long clips", () => {
+test("the question holds the whole page and the transcript", () => {
   const { a, o } = setup(), p = readPrompt(o);
-  for (const x of ["<verdict>Its funny</verdict>", "<section:controls>The hook", `<note:${a.id}>Detective`, `<quote:${a.id}>We got`, "Score: 7", "This bit is great.", "Not in it.", "audio bug", '"trim"', "Picture at the top of the page: none"]) assert.ok(p.includes(x), x);
+  for (const x of ["<verdict>Its funny</verdict>", "<section:controls>The hook", `<note:${a.id}>Inspector`, `<quote:${a.id}>We got`, "Score: 7", "This bit is great.", "Not in it.", "audio bug", '"trim"', "Picture at the top of the page: none"]) assert.ok(p.includes(x), x);
   assert.ok(!readPrompt({ ...o, segments: [] }).includes("TRANSCRIPT")); assert.ok(readPrompt(o, 6000).length <= 6000);
   assert.ok(!readPrompt({ ...o, canTrim: false }).includes('"do": "trim"'));
 });
@@ -75,7 +75,8 @@ test("clips are made to fit the page", () => {
   for (const [t, pics] of [[15, 1e6], [90, 3e6], [202, 4e6]]) assert.ok(pics + webSize(t, pickStep(t, pics)) <= PAGE_BIG, `${t} seconds`);
   assert.equal(pickStep(3000, 4e6), WEB_STEPS.length - 1); // never worse than the last step
   // One more picture must not make every clip again. A lot more clips does.
-  const edge = (PAGE_TARGET - 2e6) / webSize(1, 1); assert.equal(pickStep(edge, 2e6, 1), 1); assert.equal(pickStep(edge, 2.2e6, 1), 1); assert.equal(pickStep(edge, 2.2e6), 2); assert.equal(pickStep(edge * 2, 2e6, 1), 3);
+  const edge = (PAGE_TARGET - 2e6) / webSize(1, 1); assert.equal(pickStep(edge, 2e6, 1), 1); assert.equal(pickStep(edge, 2.2e6, 1), 1); assert.equal(pickStep(edge, 2.2e6), 2); assert.equal(pickStep(edge * 2, 2e6, 1), 2);
+  assert.ok(WEB_STEPS.every((s) => s.side <= 960));
   const j = webJob(15, 1080, 606, "avc", 2); assert.deepEqual([j.width, j.height, j.ext, j.audioKbps], [960, 538, "mp4", 96]); assert.ok(j.cap < 1.4 * webSize(15, 2));
   assert.deepEqual([webJob(5, 480, 270, "vp9", 0).width, webJob(5, 480, 270, "vp9", 0).ext], [480, "webm"]);
 });
