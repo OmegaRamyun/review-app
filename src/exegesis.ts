@@ -2,7 +2,7 @@
 // transcript), their pinned points and markers, and writes the review sections
 // (3Cs + Good/Bad/Ugly frame) plus suggested clips and chapters.
 // Pure string logic, no DOM: tested by exegesis.test.mjs.
-import { bucketLabel, CORE_FULL, RAPID_BUCKETS, type Mode, type Point } from "./points";
+import { bucketLabel, bucketsFor, CORE_FULL, RAPID_BUCKETS, type Mode, type Point } from "./points";
 import { fmtStamp, pointsIn } from "./review";
 
 export type Style = "dev" | "consumer" | "playtest";
@@ -68,12 +68,15 @@ export function transcriptLines(segments: readonly Seg[], markers: readonly Mark
 
 /** The full prompt, shrunk to fit `maxChars` by merging transcript lines; `warn` is set if it still had to cut. */
 export function exegesisPrompt(input: ExegesisInput, maxChars = 240000): { prompt: string; buckets: string[]; warn: string } {
-  const buckets = exegesisBuckets(input.mode, input.points);
+  const mine = input.points.filter((p) => !p.ai); // the AI's own earlier points are not the reviewer's words
+  const buckets = exegesisBuckets(input.mode, mine);
+  // Every other bucket is open to points; a section comes with it so nothing is left half-filled.
+  const spare = bucketsFor(input.mode).map((b) => b.id).filter((b) => !buckets.includes(b));
   const words = input.mode === "rapid" ? Math.min(WORDS[input.length], 350) : WORDS[input.length];
   const sec = buckets.map((b) => `- "${b}": ${bucketLabel(b).replace(/ \(rapid\)$/, "")}${GUIDE[b] ? " — " + GUIDE[b] : ""}`).join("\n");
   const pts: string[] = [];
   for (const b of buckets) {
-    for (const p of pointsIn(input.points, b)) {
+    for (const p of pointsIn(mine, b)) {
       const note = p.text.trim() || "(no note)";
       pts.push(`[${fmtStamp(p.time)}] (${b}) ${note}${p.quote.trim() ? ` — said: "${p.quote.trim()}"` : ""}`);
     }
@@ -84,14 +87,18 @@ export function exegesisPrompt(input: ExegesisInput, maxChars = 240000): { promp
     "never invent mechanics, story details, names, numbers or opinions. If a section has nothing to go on, write exactly",
     "\"Not discussed in the recording.\" Cite moments with timestamps in square brackets like [12:34].",
     "Criticism must be constructive: what happened, why it hurts, and a concrete suggestion. Do not give a score.",
+    "The recording may be a live stream. Skip talk that isn't about the game: chat, donations, breaks, and dialogue spoken by the game itself.",
     input.mode === "rapid" ? "This is a demo-day quick take: short, punchy, one or two sentences per section." : "",
     STYLE[input.style] ?? STYLE.dev,
     `Total length: about ${words} words across all sections.`,
     "",
-    "Reply with ONE JSON object and nothing else, shaped exactly like:",
-    '{"sections": {"<section id>": "<prose; separate paragraphs with a blank line>"}, "chapters": [{"t": "m:ss", "title": "..."}], "clips": [{"start": "m:ss", "end": "m:ss", "title": "short title", "why": "why this moment matters"}]}',
+    "Reply with ONE JSON object in a single code block and nothing else (no artifact, no file), shaped exactly like:",
+    '{"sections": {"<section id>": "<prose; separate paragraphs with a blank line>"}, "points": [{"t": "m:ss", "bucket": "<bucket id>", "quote": "words copied from the transcript", "text": "one-sentence note"}], "chapters": [{"t": "m:ss", "title": "..."}], "clips": [{"start": "m:ss", "end": "m:ss", "title": "short title", "why": "why this moment matters"}], "fixes": [{"heard": "wrong words", "meant": "right words"}]}',
     "Use exactly these section ids:",
     sec,
+    "points: sort the moments worth keeping into buckets, 10–30 for a full session, spread over the whole recording. A bucket id is one of the section ids above" + (spare.length ? `, or one of: ${spare.map((b) => `"${b}" (${bucketLabel(b).replace(/ \(rapid\)$/, "")})`).join(", ")}. If you use one of those, write a section for it too.` : "."),
+    "Copy each quote word for word (up to 25 words) from the line at that time. The note says what the reviewer thought, in their voice.",
+    "fixes: the transcript was typed by a machine, so some words are misheard. List up to 40 that are clearly wrong and that you can work out from the context: names of games, people and places, game terms, and nonsense words. \"heard\" is copied exactly from one transcript line, long enough that the same words are never right somewhere else. Leave out anything you are unsure of, and leave grammar, swearing and slang alone. Use the right words yourself in the sections and notes.",
     "chapters: 3–10 entries, the first at 0:00. clips: 3–8 moments of 5–60 seconds that the review cites.",
     "",
     `Game: ${input.title.trim() || "(untitled)"}`,
@@ -114,8 +121,13 @@ export function exegesisPrompt(input: ExegesisInput, maxChars = 240000): { promp
   return { prompt: head + "\n" + body, buckets, warn };
 }
 
+export interface FoundPoint { bucket: string; time: number; quote: string; text: string }
+/** Words the AI thinks were misheard. Nothing changes until the reviewer accepts one. */
+export interface Fix { heard: string; meant: string }
 export interface ExegesisResult {
+  fixes: Fix[];
   sections: Record<string, string>;
+  points: FoundPoint[];
   chapters: { t: number; title: string }[];
   clips: { start: number; end: number; title: string; why: string }[];
 }
@@ -140,12 +152,50 @@ export function extractJson(text: string): unknown {
   throw new Error("The AI's reply was not the JSON it was asked for. Press the button again — models slip up sometimes.");
 }
 
-export function parseExegesis(text: string, buckets: readonly string[], duration = Infinity): ExegesisResult {
-  const v = extractJson(text) as { sections?: unknown; chapters?: unknown; clips?: unknown };
+const fixRe = (heard: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${heard.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")}(?![\\p{L}\\p{N}])`, "giu");
+
+/** Line numbers where the misheard words appear. */
+export const fixLines = (segments: readonly Seg[], fix: Fix): number[] => {
+  const re = fixRe(fix.heard);
+  return segments.flatMap((g, i) => (g.t.search(re) >= 0 ? [i] : []));
+};
+/** Put the right words in place, keeping a capital letter that starts the replaced words' sentence. */
+export const fixText = (text: string, fix: Fix): string =>
+  text.replace(fixRe(fix.heard), (m, at: number) => (/^\p{Lu}/u.test(m) && /(^|[.!?…]["')\]]*\s+)$/.test(text.slice(0, at)) ? fix.meant.charAt(0).toUpperCase() + fix.meant.slice(1) : fix.meant));
+
+const wordsOf = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+
+/**
+ * Tie an AI point to what was really said: the transcript lines near its time that share
+ * the most words with its quote. The quote then comes from the transcript, never from the AI.
+ * Null when nothing was said anywhere near that time.
+ */
+export function groundPoint(time: number, quote: string, segments: readonly Seg[], reach = 45): { time: number; quote: string } | null {
+  const near = segments.map((g, i) => ({ g, i })).filter(({ g }) => g.e >= time - reach && g.s <= time + reach);
+  if (!near.length) return null;
+  const want = wordsOf(quote), bag = new Set(want);
+  let best = near[0], bestHits = -1, bestLen = 1;
+  for (const c of near) {
+    // Up to four lines in a row, since a quote often runs over several short ones.
+    let words = 0, hits = 0;
+    const seen = new Set<string>();
+    for (let n = 1; n <= 4 && c.i + n <= segments.length; n++) {
+      for (const w of wordsOf(segments[c.i + n - 1].t)) { words++; if (bag.has(w) && !seen.has(w)) { seen.add(w); hits++; } }
+      const score = hits - words * 0.05 - Math.abs(c.g.s - time) * 0.002;
+      if (hits && score > bestHits) { bestHits = score; best = c; bestLen = n; }
+    }
+  }
+  if (bestHits < 0) best = near.reduce((a, c) => (Math.abs(c.g.s - time) < Math.abs(a.g.s - time) ? c : a));
+  return { time: best.g.s, quote: segments.slice(best.i, best.i + bestLen).map((g) => g.t).join(" ") };
+}
+
+export function parseExegesis(text: string, buckets: readonly string[], duration = Infinity, segments: readonly Seg[] = [], allowed: readonly string[] = buckets): ExegesisResult {
+  const v = extractJson(text) as { sections?: unknown; points?: unknown; chapters?: unknown; clips?: unknown; fixes?: unknown };
   if (!v || typeof v !== "object" || !v.sections || typeof v.sections !== "object")
     throw new Error("The AI's reply had no review sections. Press the button again.");
   const sections: Record<string, string> = {};
-  for (const b of buckets) {
+  for (const b of new Set([...buckets, ...allowed])) {
     const s = (v.sections as Record<string, unknown>)[b];
     if (typeof s === "string" && s.trim()) sections[b] = s.trim();
     else if (Array.isArray(s)) {
@@ -153,6 +203,21 @@ export function parseExegesis(text: string, buckets: readonly string[], duration
       if (joined) sections[b] = joined;
     }
   }
+  const points = (Array.isArray(v.points) ? v.points : []).flatMap((p: { t?: unknown; bucket?: unknown; quote?: unknown; text?: unknown }): FoundPoint[] => {
+    const t = parseClock(p?.t), bucket = String(p?.bucket ?? ""), note = String(p?.text ?? "").trim();
+    if (t === null || t > duration || !note || !(buckets.includes(bucket) || allowed.includes(bucket))) return [];
+    const at = groundPoint(t, String(p?.quote ?? ""), segments);
+    return at ? [{ bucket, text: note, ...at }] : [];
+  }).sort((a, b) => a.time - b.time);
+  const seen = new Set<string>();
+  const fixes = (Array.isArray(v.fixes) ? v.fixes : [])
+    .map((f: { heard?: unknown; meant?: unknown }): Fix => ({ heard: String(f?.heard ?? "").trim(), meant: String(f?.meant ?? "").trim() }))
+    .filter((f) => {
+      const k = f.heard.toLowerCase();
+      if (!f.heard || !f.meant || f.heard === f.meant || seen.has(k) || !fixLines(segments, f).length) return false;
+      seen.add(k);
+      return true;
+    });
   const chapters = (Array.isArray(v.chapters) ? v.chapters : [])
     .map((c: { t?: unknown; title?: unknown }) => ({ t: parseClock(c?.t), title: String(c?.title ?? "").trim() }))
     .filter((c): c is { t: number; title: string } => c.t !== null && c.t <= duration && !!c.title)
@@ -165,7 +230,7 @@ export function parseExegesis(text: string, buckets: readonly string[], duration
     .filter((c): c is { start: number; end: number; title: string; why: string } =>
       c.start !== null && c.end !== null && c.end > c.start && c.start < duration)
     .map((c) => ({ ...c, end: Math.min(c.end, c.start + 60, duration) }));
-  return { sections, chapters, clips };
+  return { sections, points, chapters, clips, fixes };
 }
 
 export interface MdNote { time: number; text: string; quote: string; shot: string | null }

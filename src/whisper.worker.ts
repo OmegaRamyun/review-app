@@ -11,7 +11,7 @@ env.useBrowserCache = true;
 type Device = "webgpu" | "wasm";
 let loaded: { key: string; device: Device; pipe: Promise<AutomaticSpeechRecognitionPipeline> } | null = null;
 
-type Req = { id: number; samples: Float32Array; model: string; language: string };
+type Req = { id: number; samples: Float32Array; model: string; language: string; preload?: boolean };
 type ProgressInfo = { status: string; file?: string; loaded?: number; total?: number };
 
 async function hasWebGPU(): Promise<boolean> {
@@ -65,9 +65,10 @@ async function load(model: string, id: number): Promise<{ pipe: AutomaticSpeechR
 }
 
 self.onmessage = async (ev: MessageEvent<Req>) => {
-  const { id, samples, model, language } = ev.data;
+  const { id, samples, model, language, preload } = ev.data;
   try {
     const { pipe, device } = await load(model, id);
+    if (preload) { self.postMessage({ id, type: "done", device, chunks: [], text: "" }); return; }
     self.postMessage({ id, type: "transcribing", device });
     const out = await pipe(samples, {
       return_timestamps: true,

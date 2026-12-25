@@ -119,3 +119,10 @@ test("ascii banner fits its box", () => {
   assert.equal(R.fmtStamp(3725), "1:02:05");
   assert.equal(R.fmtStamp(75), "1:15");
 });
+
+test("AI points keep a section unchecked until it is signed off", () => {
+  const rv = R.emptyReview(); rv.sections.camera = { prose: "mine", draft: false };
+  const p = { id: "p1", bucket: "camera", quote: "", time: 1, text: "x", screenshot: null, shot_time: null, order: 1, ai: true };
+  assert.deepEqual(R.unreviewedDrafts(rv, ["camera"], [p]), ["camera"]);
+  assert.deepEqual(R.unreviewedDrafts(rv, ["camera"], [{ ...p, ai: undefined }]), []);
+});

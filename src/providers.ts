@@ -28,7 +28,7 @@ export interface TProv {
 }
 
 export const TP: Record<string, TProv> = {
-  browser: { label: "In-browser Whisper (free, no key)", short: "In-browser Whisper", price: "free", kind: "browser", nokey: true, chunk: 5 * 60, cors: "ok" },
+  browser: { label: "This computer (free)", short: "this computer", price: "free", kind: "browser", nokey: true, chunk: 5 * 60, cors: "ok" },
   groq: { label: "Groq · Whisper Large v3 Turbo", short: "Groq", price: "~$0.04/hr", kind: "openai", url: "https://api.groq.com/openai/v1/audio/transcriptions", model: "whisper-large-v3-turbo", keyUrl: "https://console.groq.com/keys", chunk: 30 * 60, cors: "ok" },
   openai: { label: "OpenAI · whisper-1", short: "OpenAI", price: "~$0.36/hr", kind: "openai", url: "https://api.openai.com/v1/audio/transcriptions", model: "whisper-1", keyUrl: "https://platform.openai.com/api-keys", chunk: 30 * 60, cors: "ok" },
   mistral: { label: "Mistral · Voxtral Mini", short: "Mistral", price: "~$0.06/hr", kind: "openai", url: "https://api.mistral.ai/v1/audio/transcriptions", model: "voxtral-mini-latest", gran: "timestamp_granularities", noFmt: true, keyUrl: "https://console.mistral.ai/api-keys", chunk: 30 * 60, cors: "maybe" },
@@ -39,11 +39,12 @@ export const TP: Record<string, TProv> = {
   local: { label: "Whisper command on this computer (Claude desktop app only)", short: "Local command", price: "free", kind: "local", nokey: true, chunk: 0, cors: "ok" },
 };
 
-export type RKind = "account" | "anthropic" | "oai";
+export type RKind = "account" | "chat" | "anthropic" | "oai";
 export interface RProv { label: string; kind: RKind; base?: string; model?: string; nokey?: boolean; keyOptional?: boolean; keyUrl?: string; cors: "ok" | "maybe" }
 
 export const RP: Record<string, RProv> = {
-  account: { label: "Claude — your claude.ai account (inside Claude only)", kind: "account", cors: "ok" },
+  account: { label: "Your Claude account", kind: "account", cors: "ok" },
+  chat: { label: "Claude, by copy and paste (free, no key)", kind: "chat", cors: "ok" },
   gemini: { label: "Google Gemini (free tier available)", kind: "oai", base: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash", keyUrl: "https://aistudio.google.com/apikey", cors: "ok" },
   anthropic: { label: "Anthropic (Claude API key)", kind: "anthropic", model: "claude-sonnet-5-5", keyUrl: "https://console.anthropic.com/settings/keys", cors: "ok" },
   openai: { label: "OpenAI", kind: "oai", base: "https://api.openai.com/v1", model: "gpt-5-mini", keyUrl: "https://platform.openai.com/api-keys", cors: "ok" },
@@ -58,9 +59,9 @@ export const RP: Record<string, RProv> = {
 
 /** Whisper models for in-browser transcription (transformers.js). */
 export const BROWSER_MODELS: readonly { id: string; label: string; mb: number; speed: number }[] = [
-  { id: "Xenova/whisper-tiny", label: "Tiny — fastest, rough (~40 MB)", mb: 40, speed: 1 },
-  { id: "Xenova/whisper-base", label: "Base — balanced (~80 MB)", mb: 80, speed: 2 },
-  { id: "Xenova/whisper-small", label: "Small — best, slow (~250 MB)", mb: 250, speed: 5 },
+  { id: "Xenova/whisper-tiny", label: "Fast, rougher (40 MB)", mb: 40, speed: 1 },
+  { id: "Xenova/whisper-base", label: "Balanced (80 MB)", mb: 80, speed: 2 },
+  { id: "Xenova/whisper-small", label: "Best, slower (250 MB)", mb: 250, speed: 5 },
 ];
 
 /**

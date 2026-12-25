@@ -76,6 +76,8 @@ export interface Point {
   shot_time: number | null;
   /** Creation order, 1-based, never reused. */
   order: number;
+  /** Sorted here by the AI and not checked yet. Editing the point, or signing off its section, clears it. */
+  ai?: boolean;
 }
 
 export interface PointsFile { version: 1; next: number; points: Point[] }
@@ -113,6 +115,21 @@ export function updatePoint(file: PointsFile, id: string, patch: Partial<Omit<Po
 export function deletePoint(file: PointsFile, id: string): Point | null {
   const i = file.points.findIndex((x) => x.id === id);
   return i < 0 ? null : file.points.splice(i, 1)[0];
+}
+
+/**
+ * Swap the AI's unchecked points for a new set. Points the reviewer pinned, edited
+ * or checked stay, and a new point that repeats one of those is skipped.
+ */
+export function applyAiPoints(file: PointsFile, found: readonly { bucket: string; time: number; quote: string; text: string }[]): number {
+  file.points = file.points.filter((p) => !p.ai);
+  let added = 0;
+  for (const f of found) {
+    if (file.points.some((p) => p.bucket === f.bucket && Math.abs(p.time - f.time) < 3)) continue;
+    newPoint(file, { ...f, screenshot: null, shot_time: null, ai: true });
+    added++;
+  }
+  return added;
 }
 
 /** Points in creation order, optionally restricted to one bucket ("" = all). */

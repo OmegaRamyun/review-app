@@ -5,13 +5,13 @@
 //                    viewer's Claude account (sample), the desktop app's curl and
 //                    files (desktop), and the downloads capability.
 import "./style.css";
-import { BUCKET_GROUPS, RAPID_BUCKETS, bucketLabel, bucketsFor, deletePoint, emptyPoints, filterPoints, newPoint, parsePoints, shotName, updatePoint, type Mode, type PointsFile } from "./points";
+import { applyAiPoints, BUCKET_GROUPS, RAPID_BUCKETS, bucketLabel, bucketsFor, deletePoint, emptyPoints, filterPoints, newPoint, parsePoints, shotName, updatePoint, type Mode, type PointsFile } from "./points";
 import { applyDraft, emptyReview, fmtStamp, parseReview, renderPage, sectionBuckets, unreviewedDrafts, type ReviewFile } from "./review";
 import { chooseSlug, hookLine, itchComment, normalizeSiteBase, renderIndex, reviewUrl, upsertEntry } from "./publish";
 import { enqueue, fmtDate, isMediaFile, newSessionId, nextInQueue, parseQueue, searchRows, toRows, type LibraryRow, type Status } from "./library";
 import { clipFileName, fmtBytes, gradientFrom, lengthWarnings, planClip, FALLBACK_GRADIENT, SOCIALS_MAX_LEN, type BgMode } from "./clip";
 import { chunkRanges } from "./transcript";
-import { exegesisBuckets, exegesisPrompt, parseExegesis, reviewMarkdown, type Length, type Seg, type Style } from "./exegesis";
+import { fixLines, fixText, exegesisBuckets, exegesisPrompt, parseExegesis, reviewMarkdown, type Length, type Seg, type Style, type Fix } from "./exegesis";
 import {
   BROWSER_MODELS, ROLES, RP, TP, apiErrorText, browserEta, encodeTrack, guessRoles, keepTracks, parseAssembly, parseDeepgram,
   parseEleven, parseOpenAI, parseSubs, parseTranscriptFile, toSRT, transcribeTrack, type ClipAudio, type Role, type TProv,
@@ -99,6 +99,7 @@ interface SessionRecord {
   markers: MarkerItem[];
   clips: ClipItem[];
   chapters: ChapterItem[];
+  fixes?: Fix[];
   points: PointsFile;
   review: ReviewFile;
   notes: string;
@@ -124,6 +125,7 @@ interface AppState {
   markers: MarkerItem[];
   clips: ClipItem[];
   chapters: ChapterItem[];
+  fixes: Fix[];
   points: PointsFile;
   rv: ReviewFile;
   mode: Mode;
@@ -136,7 +138,7 @@ interface AppState {
   inPt: number | null;
   outPt: number | null;
   tab: TabId;
-  busy: null | "remux" | "transcribe" | "draft";
+  busy: null | "remux" | "transcribe" | "draft" | "download";
   cancel: Cancel;
   proc: ChildProcessHandle | null;
   abort: AbortController | null;
@@ -218,6 +220,8 @@ interface PlatformState {
   home: string;
   ready: boolean;
   webgpu: boolean | null;
+  /** Whisper models already saved in this browser (unset until checked). */
+  models?: Set<string>;
   pwa: BeforeInstallPromptEvent | null;
 }
 
@@ -285,14 +289,14 @@ function dataUrlToBlob(url: unknown): Blob | null {
 /* ============================ state ============================ */
 const DEFAULTS: Settings = {
   tProv: ARTIFACT ? "groq" : "browser", tKeys: {}, tModels: {}, tUrl: "", tLang: "", bModel: "Xenova/whisper-base",
-  rProv: ARTIFACT ? "account" : "gemini", rKeys: {}, rModels: {}, rBases: {},
+  rProv: ARTIFACT ? "account" : "chat", rKeys: {}, rModels: {}, rBases: {},
   style: "dev", length: "standard", presets: [10, 15, 30, 60], clipMode: "lossless", clipAudio: "commentary", socialsBg: "fit",
   outDir: "~/Videos/Aggy Exegesis", localPreset: "wcpp", localCmd: "", audioFmt: "wav", site: "", pinBucket: "character",
 };
 const fresh = () => ({
   sid: null as string | null, file: null as File | null, name: "", base: "", size: 0, duration: 0, res: "", width: 0, height: 0,
   tracks: [] as TrackMeta[], roles: {} as Record<number, Role>, audioTrack: 1, trackManual: false,
-  segments: [] as Seg[], markers: [] as MarkerItem[], clips: [] as ClipItem[], chapters: [] as ChapterItem[],
+  segments: [] as Seg[], markers: [] as MarkerItem[], clips: [] as ClipItem[], chapters: [] as ChapterItem[], fixes: [] as Fix[],
   points: emptyPoints(), rv: emptyReview(), mode: "full" as Mode, title: "", event: "", notes: "", date: "", tr: null as PartialTr | null,
 });
 const S: AppState = {
@@ -333,6 +337,9 @@ function mergeSettings(saved: unknown): Settings {
   for (const k of ["tKeys", "tModels", "rKeys", "rModels", "rBases"] as const) if (!d[k] || typeof d[k] !== "object") d[k] = {};
   if (!TP[d.tProv] || (ARTIFACT && d.tProv === "browser") || (!ARTIFACT && d.tProv === "local")) d.tProv = DEFAULTS.tProv;
   if (!RP[d.rProv] || (!ARTIFACT && d.rProv === "account")) d.rProv = DEFAULTS.rProv;
+  // A service with no key can't do anything, so fall back to the way that needs none.
+  const rp = RP[d.rProv];
+  if (rp.kind !== "account" && !rp.nokey && !rp.keyOptional && !d.rKeys[d.rProv]) d.rProv = DEFAULTS.rProv;
   if (!BROWSER_MODELS.some((m) => m.id === d.bModel)) d.bModel = DEFAULTS.bModel;
   if (!d.localCmd) d.localCmd = LOCAL.wcpp.cmd;
   return d;
@@ -362,7 +369,7 @@ function record(): SessionRecord {
     id: S.sid!, title: S.title, event: S.event, date: S.date, mode: S.mode, fileName: S.name, size: S.size, duration: S.duration, res: S.res,
     width: S.width, height: S.height, tracks: S.tracks, roles: S.roles, audioTrack: S.audioTrack, trackManual: S.trackManual,
     segments: S.segments, markers: S.markers, clips: S.clips.map((c) => ({ ...c, progress: undefined, status: c.status === "saving" ? (c.file ? "saved" : c.ai ? "suggested" : "ready") : c.status })),
-    chapters: S.chapters, points: S.points, review: S.rv, notes: S.notes, tr: S.tr, updated: new Date().toISOString(),
+    chapters: S.chapters, fixes: S.fixes, points: S.points, review: S.rv, notes: S.notes, tr: S.tr, updated: new Date().toISOString(),
   };
 }
 let persistTimer = 0;
@@ -573,7 +580,7 @@ function renderMode() {
     $("permBtn").textContent = P.perm === "denied" ? "Manage permissions" : "Allow file & command access";
     $("installBtn").hidden = !(P.desktop && !hasFs() && P.install === "available");
     if (!hasFs() && !S.file && $("main").hidden)
-      setNotice("Inside Claude in a browser, transcription services and saving to folders need the Claude desktop app (install this page as an app from there). You can still import subtitles, pin points, draft the review with your Claude account and save clips.");
+      setNotice("Inside Claude in a browser, writing a transcript needs the Claude desktop app. You can bring a transcript you already have, and Claude fills the review from it.");
     else if (hasFs() && ($("noticeTxt").textContent || "").startsWith("Inside Claude")) setNotice("");
   }
   chip.className = "chip " + cls; $("modeTxt").textContent = txt;
@@ -818,18 +825,31 @@ async function addRecordings(files: File[]) {
   await openSession(ids[0], files[0]);
   renderLibrary();
 }
+/** Start from a transcript alone. The recording can be added later. */
+async function openTranscriptOnly(f: File) {
+  try { parseTranscriptFile(await f.text(), f.name, 0); } catch (err) { toast("Import failed: " + errText(err), "error"); return; }
+  const id = await createSession(f), rec = await idb.get<SessionRecord>("sessions", id);
+  if (rec) await idb.put("sessions", id, { ...rec, fileName: "", size: 0 });
+  await openSession(id);
+  if (S.sid === id) await importTranscript(f);
+}
 async function loadFile(file: File, sid?: string) {
   if (!file) return;
   const id = sid || (await findSessionFor(file)) || (await createSession(file));
-  let addingVideo = false;
+  let addingVideo = false, firstFile = false;
   if (sid) {
     const rec = await idb.get<SessionRecord>("sessions", sid);
+    firstFile = !!rec && !rec.fileName;
     addingVideo = !!rec && !!rec.tracks?.length && !rec.width && (rec.fileName !== file.name || rec.size !== file.size);
     if (!addingVideo && rec && rec.fileName && (rec.fileName !== file.name || rec.size !== file.size))
       toast(`Heads up: this session was made from "${rec.fileName}", but you picked "${file.name}". Using it anyway.`);
   }
   fileCache.set(id, file);
   await openSession(id, file);
+  if (firstFile && S.sid === id && S.file === file) {
+    S.name = file.name; S.size = file.size;
+    await persistNow(); await allSessions(); renderAll();
+  }
   // The video now stands in for the audio file, so the session is found by the video next time.
   if (addingVideo && S.sid === id && S.file === file && !audioOnly()) {
     S.name = file.name; S.size = file.size; S.base = file.name.replace(/\.[^.]+$/, "");
@@ -853,7 +873,7 @@ async function openSession(id: string, file?: File | null) {
     duration: rec.duration || 0, res: rec.res || "", width: rec.width || 0, height: rec.height || 0, tracks: rec.tracks || [], roles: rec.roles || {},
     audioTrack: rec.audioTrack || 1, trackManual: !!rec.trackManual, segments: rec.segments || [], markers: rec.markers || [],
     clips: (rec.clips || []).map((c) => ({ ...c, status: (c.status === "saving" ? (c.file ? "saved" : c.ai ? "suggested" : "ready") : c.status) as ClipStatus })),
-    chapters: rec.chapters || [],
+    chapters: rec.chapters || [], fixes: rec.fixes || [],
     points: parsePoints(JSON.stringify(rec.points || emptyPoints())), rv: parseReview(JSON.stringify(rec.review || emptyReview())),
     mode: rec.mode === "rapid" ? "rapid" : "full", title: rec.title || "", event: rec.event || "", notes: rec.notes || "", date: rec.date || new Date().toISOString(), tr: rec.tr || null,
   });
@@ -864,6 +884,7 @@ async function openSession(id: string, file?: File | null) {
   S.prog = 0; S.status = S.segments.length ? `Transcript has ${S.segments.length} lines.` : "Ready.";
   $("remuxBanner").hidden = true;
   $("empty").hidden = true; $("main").hidden = false;
+  S.tab = Object.keys(S.rv.sections).length ? "R" : "T";
   if (file) {
     S.objUrl = URL.createObjectURL(file); video.src = S.objUrl;
     setNotice("");
@@ -880,7 +901,7 @@ async function openSession(id: string, file?: File | null) {
     } catch (e) { if (seq !== openSeq) return; toast("Couldn't read this file's structure (" + errText(e) + "). Playback may still work; transcribing and clips may not.", "error"); }
   } else {
     video.removeAttribute("src"); video.load();
-    setNotice(`The recording for "${S.title || S.name}" isn't loaded. You can edit the transcript, points and review; pick the file to play it, transcribe or cut clips.`, `Pick ${S.name || "the recording"}`, () => { S.pendingOpen = S.sid; $("fileIn").click(); });
+    setNotice("Pick the recording to play it and cut clips. Everything else works without it.", `Pick ${S.name || "the recording"}`, () => { S.pendingOpen = S.sid; $("fileIn").click(); });
   }
   if (seq !== openSeq) return;
   S.loaded = true;
@@ -1105,11 +1126,11 @@ function transcribeBlocker(): [string, string?, (() => void)?] | null {
   if (!S.file) return ["Pick the recording first.", "Pick file", () => { S.pendingOpen = S.sid; $("fileIn").click(); }];
   if (!S.tracks.length && S.duration) return ["This file has no audio track, so there's nothing to transcribe."];
   if (!tAvailable(s.tProv)) return [ARTIFACT ? "In-browser Whisper isn't available inside Claude. Pick another provider." : "The Whisper command option only works inside the Claude desktop app. Pick another provider.", "Settings", openSettings];
-  if (ARTIFACT && !hasFs()) return ["Inside Claude, transcription services need the Claude desktop app with file & command access. You can import subtitles instead."];
+  if (ARTIFACT && !hasFs()) return ["Inside Claude, transcription services need the Claude desktop app with file & command access. You can bring a transcript you already have instead."];
   if (prov.kind === "local" && !hasFs()) return ["The Whisper command needs the Claude desktop app with file & command access."];
   if (!prov.nokey && !prov.keyOptional && !tKey()) {
-    const hint = ARTIFACT ? "" : ' Or pick "In-browser Whisper" for free, no key.';
-    return [`Add your ${prov.short} API key in Settings first${prov.keyUrl ? " (link next to the key box)" : ""}.${hint}`, "Open Settings", openSettings];
+    const hint = ARTIFACT ? "" : ' Or pick "This computer", which is free and needs no key.';
+    return [`Add your ${prov.short} API key in Settings first${prov.keyUrl ? " (there's a link next to the box)" : ""}.${hint}`, "Open Settings", openSettings];
   }
   if (prov.custom && !s.tUrl) return ["Set the endpoint URL for your custom provider in Settings.", "Open Settings", openSettings];
   if (!prov.nomodel && prov.kind !== "browser" && prov.kind !== "local" && !tModel()) return ["Set a transcription model in Settings.", "Open Settings", openSettings];
@@ -1171,11 +1192,11 @@ async function runTranscribe() {
       await persistNow();
       setProg(base + span, null);
     }
-    S.tr!.complete = true;
+    S.tr!.complete = true; S.fixes = [];
     S.segments = Object.keys(S.tr!.done).sort((a, b) => +a - +b).flatMap((k) => S.tr!.done[+k]).sort((a, b) => a.s - b.s);
     S.pipe.transcribe = "done";
     setProg(1, S.segments.length ? `Transcribed: ${S.segments.length} lines.` : "Transcribed, but no speech was found. Is the right audio track selected?");
-    toast(S.segments.length ? `Transcript ready: ${S.segments.length} lines. Next: pin points or press "Begin the exegesis".` : "No speech found. Check the audio track (Voice/Mic track) and try again.", S.segments.length ? "ok" : "error");
+    toast(S.segments.length ? `Transcript ready: ${S.segments.length} lines. Next: let Claude sort it.` : "No speech found. Check the audio track (Voice/Mic track) and try again.", S.segments.length ? "ok" : "error");
     changed("segments");
     if (hasFs()) { try { await writeOut("transcript.srt", toSRT(S.segments)); } catch {} }
     setTab("T");
@@ -1188,7 +1209,7 @@ async function runTranscribe() {
   } finally {
     S.busy = null; S.abort = null;
     await persistNow();
-    renderPipeline();
+    renderPipeline(); void checkModels();
   }
 }
 async function cancelBusy() {
@@ -1196,19 +1217,21 @@ async function cancelBusy() {
   try { S.cancel.conv?.cancel(); } catch {}
   try { S.proc?.kill(); } catch {}
   try { S.abort?.abort(); } catch {}
-  if (!ARTIFACT && S.busy === "transcribe") { try { (await loadWhisper()).killWhisper(); } catch {} }
+  if (!ARTIFACT && (S.busy === "transcribe" || S.busy === "download")) { try { (await loadWhisper()).killWhisper(); } catch {} }
 }
 
 /* ============================ the exegesis (AI draft) ============================ */
 function draftBlocker(): [string, string?, (() => void)?] | null {
   const rp = S.settings.rProv, prov = RP[rp];
-  if (!S.segments.length && !S.markers.length && !S.points.points.length) return ["Transcribe (or import subtitles), or pin some points first — the AI needs something to read.", "Go to Transcribe", () => { setTab("T"); $("goBtn").scrollIntoView({ block: "center" }); }];
+  if (!S.segments.length && !S.markers.length && !S.points.points.length) return ["Write or bring a transcript first, so there is something to read."];
+  if (rp === "chat") return null;
+  const byHand = ["Copy and paste instead", openChat] as [string, () => void];
   if (rp === "account") {
-    if (!ARTIFACT || !P.sample) return ["\"Claude — your account\" only works inside Claude. Pick another review AI in Settings.", "Open Settings", openSettings];
-    if (S.sampleDenied) return ["You declined Claude account access for this page. Pick another review AI in Settings.", "Open Settings", openSettings];
+    if (!ARTIFACT || !P.sample) return ["Your Claude account only works inside Claude.", ...byHand];
+    if (S.sampleDenied) return ["This page isn't allowed to use your Claude account.", ...byHand];
     return null;
   }
-  if (ARTIFACT && !hasFs()) return ["Inside Claude in a browser, only \"Claude — your account\" works for the review. Pick it in Settings.", "Open Settings", openSettings];
+  if (ARTIFACT && !hasFs()) return ["That service doesn't work inside Claude in a browser.", ...byHand];
   if (!rModel()) return ["Set a model for this review AI in Settings.", "Open Settings", openSettings];
   if (prov.kind === "oai" && !rBase()) return ["Set the base URL for this review AI in Settings.", "Open Settings", openSettings];
   if (!prov.nokey && !prov.keyOptional && !rKey()) return [`Add your ${prov.label.split(" (")[0]} API key in Settings.${rp === "gemini" ? " Gemini has a free tier: get a key at aistudio.google.com/apikey." : ""}`, "Open Settings", openSettings];
@@ -1234,11 +1257,94 @@ async function viaApi(prompt: string) {
   if (!c) throw new Error("The AI sent back an empty answer. Try again, or try another model.");
   return typeof c === "string" ? c : (c as { text?: string }[]).map((x) => x.text || "").join("");
 }
+const fillInput = () => ({ title: S.title, mode: S.mode, style: S.settings.style, length: S.settings.length, notes: S.notes, who_for: S.rv.who_for, segments: S.segments, markers: S.markers, points: S.points.points });
+/** Put an AI's answer into the project: sections, points in their buckets, clips, chapters and misheard words. */
+function applyFill(raw: string) {
+  const res = parseExegesis(raw, exegesisBuckets(S.mode, S.points.points), S.duration || Infinity, S.segments, bucketsFor(S.mode).map((b) => b.id));
+  if (!Object.keys(res.sections).length && !res.points.length) throw new Error("That answer had nothing for this review. Try again.");
+  const { filled, kept } = applyDraft(S.rv, res.sections);
+  const sorted = applyAiPoints(S.points, res.points);
+  if (res.chapters.length) S.chapters = res.chapters;
+  if (res.clips.length) {
+    S.clips = S.clips.filter((c) => !(c.ai && c.status === "suggested"));
+    for (const c of res.clips) S.clips.push({ id: rid(), start: c.start, end: c.end, title: c.title, why: c.why, status: "suggested", ai: true, target: "orig" });
+  }
+  S.fixes = res.fixes;
+  S.pipe.draft = "done"; setProg(1, "Your review is filled in."); setTab("R");
+  toast(`Sorted ${sorted} moments and wrote ${filled.length} sections.${kept.length ? ` Kept ${kept.length} you wrote yourself.` : ""}`, "ok");
+  changed("segments", "review", "points", "clips", "markers");
+}
+
+/* ---- the no-key way: copy the request into any AI chat, paste the answer back ---- */
+function openChat() {
+  const { warn } = exegesisPrompt(fillInput());
+  $("chatWarn").hidden = !warn; $("chatWarn").textContent = warn;
+  $("chatErr").hidden = true;
+  $("chat").hidden = false; $("chatCopy").focus();
+}
+const closeChat = () => { $("chat").hidden = true; };
+function chatFill(quiet: boolean) {
+  const box = $("chatIn") as HTMLTextAreaElement;
+  try { applyFill(box.value); } catch (e) {
+    if (quiet && box.value.trim().length < 40) return;
+    $("chatErr").hidden = false;
+    $("chatErr").textContent = /JSON|sections/.test(errText(e)) ? "That isn't the whole answer. Copy all of it, from the first { to the last }, and paste it again." : errText(e);
+    return;
+  }
+  box.value = ""; $btn("chatFill").disabled = true; $("chatErr").hidden = true; closeChat();
+}
+$("chatCopy").addEventListener("click", async () => { await copyText(exegesisPrompt(fillInput()).prompt); window.open("https://claude.ai/new", "_blank", "noopener"); });
+$("chatCopyOnly").addEventListener("click", () => copyText(exegesisPrompt(fillInput()).prompt));
+$("chatIn").addEventListener("input", (e) => { $btn("chatFill").disabled = !(e.target as HTMLTextAreaElement).value.trim(); $("chatErr").hidden = true; });
+$("chatIn").addEventListener("paste", () => setTimeout(() => chatFill(true), 0));
+$("chatFill").addEventListener("click", () => chatFill(false));
+$("chatClose").addEventListener("click", closeChat);
+$("chatKeys").addEventListener("click", () => { closeChat(); openSettings(); $("sRProv").focus(); });
+$("chat").addEventListener("pointerdown", (e) => { if (e.target === $("chat")) closeChat(); });
+
+/* ---- misheard words ---- */
+function applyFixes(list: readonly Fix[]) {
+  const segs = S.segments.map((g) => g.t), quotes = S.points.points.map((p) => [p, p.quote] as const), was = S.fixes;
+  for (const f of list) {
+    for (const i of fixLines(S.segments, f)) S.segments[i].t = fixText(S.segments[i].t, f);
+    for (const p of S.points.points) p.quote = fixText(p.quote, f);
+  }
+  S.fixes = S.fixes.filter((f) => !list.includes(f));
+  changed("segments", "points");
+  const sameSegs = S.segments;
+  undoToast(list.length === 1 ? `Changed "${list[0].heard}" to "${list[0].meant}".` : `Fixed ${list.length} misheard words.`, () => {
+    if (S.segments !== sameSegs) return;
+    segs.forEach((t, i) => (S.segments[i].t = t)); for (const [p, q] of quotes) p.quote = q;
+    S.fixes = was; changed("segments", "points");
+  });
+}
+function renderFixes() {
+  const box = $("fixBox"), live = S.fixes.map((f, i) => ({ f, i, at: fixLines(S.segments, f) })).filter((x) => x.at.length);
+  box.hidden = !live.length; box.textContent = "";
+  if (!live.length) return;
+  box.append(
+    el("div", { class: "row" }, el("b", { text: live.length === 1 ? "1 word may be misheard" : `${live.length} words may be misheard` }), el("div", { class: "grow" }),
+      el("button", { class: "btn sm primary", type: "button", "data-fix": "all", text: "Fix all" })),
+    el("div", { class: "fix-list" }, live.map(({ f, i, at }) => el("div", { class: "fix" },
+      el("button", { class: "tc", type: "button", "data-seek": S.segments[at[0]].s, title: S.segments[at[0]].t, text: fmt(S.segments[at[0]].s) }),
+      el("span", { class: "fix-words" }, el("s", { text: f.heard }), " → ", el("b", { text: f.meant }), at.length > 1 ? el("span", { class: "muted small", text: ` ${at.length} places` }) : null),
+      el("button", { class: "btn sm", type: "button", "data-fix": i, text: "Fix", "aria-label": `Change ${f.heard} to ${f.meant}` }),
+      el("button", { class: "btn sm", type: "button", "data-leave": i, text: "Leave", "aria-label": `Leave ${f.heard} as it is` })))));
+}
+$("fixBox").addEventListener("click", (e) => {
+  const b = (e.target as Element).closest<HTMLElement>("button"); if (!b) return;
+  if (b.dataset.seek) seek(+b.dataset.seek);
+  else if (b.dataset.fix === "all") applyFixes(S.fixes.filter((f) => fixLines(S.segments, f).length));
+  else if (b.dataset.fix) applyFixes([S.fixes[+b.dataset.fix]]);
+  else if (b.dataset.leave) { S.fixes = S.fixes.filter((_, i) => i !== +b.dataset.leave!); changed("segments"); }
+});
+
 async function runDraft() {
   if (S.busy) return;
   const block = draftBlocker();
   if (block) { toast(block[0], "error"); return; }
   const rp = S.settings.rProv, prov = RP[rp];
+  if (rp === "chat") return openChat();
   S.busy = "draft"; S.cancel = { conv: null, cancelled: false }; S.abort = new AbortController();
   S.pipe.draft = "active"; setTab("R");
   const started = performance.now();
@@ -1247,21 +1353,10 @@ async function runDraft() {
   try {
     let max = 240000;
     if (rp === "account") { try { max = Math.floor(((await P.sample!.limits()).maxPromptBytes || max) * 0.9); } catch {} }
-    const input = { title: S.title, mode: S.mode, style: S.settings.style, length: S.settings.length, notes: S.notes, who_for: S.rv.who_for, segments: S.segments, markers: S.markers, points: S.points.points };
-    const { prompt, buckets, warn } = exegesisPrompt(input, max);
+    const { prompt, warn } = exegesisPrompt(fillInput(), max);
     if (warn) toast(warn, "error");
     const raw = rp === "account" ? await viaAccount(prompt) : await viaApi(prompt);
-    const res = parseExegesis(raw, buckets, S.duration || Infinity);
-    const { filled, kept } = applyDraft(S.rv, res.sections);
-    if (res.chapters.length) S.chapters = res.chapters;
-    if (res.clips.length) {
-      S.clips = S.clips.filter((c) => !(c.ai && c.status === "suggested"));
-      for (const c of res.clips) S.clips.push({ id: rid(), start: c.start, end: c.end, title: c.title, why: c.why, status: "suggested", ai: true, target: "orig" });
-    }
-    S.pipe.draft = "done";
-    setProg(1, `Drafted ${filled.length} section(s).`);
-    toast(`Drafted ${filled.length} section(s)${kept.length ? `; kept ${kept.length} you wrote yourself` : ""}. Read each one and press "I've reviewed this".`, "ok");
-    changed("review", "clips", "markers");
+    applyFill(raw);
   } catch (e) {
     if (isCancel(e)) { S.pipe.draft = "idle"; setProg(null, "Cancelled."); toast("Cancelled."); }
     else {
@@ -1281,17 +1376,17 @@ function changed(...parts: ChangePart[]) {
   parts.forEach((p) => _pending.add(p)); schedulePersist();
   if (!_rt) _rt = requestAnimationFrame(() => {
     _rt = 0; const p = _pending; _pending = new Set();
-    if (p.has("segments")) { renderTranscript(); renderPipeline(); }
+    if (p.has("segments")) { renderTranscript(); renderFixes(); }
     if (p.has("clips")) { renderClips(); renderClipbar(); }
     if (p.has("markers") || p.has("review")) renderMarkers();
     if (p.has("review") || p.has("points")) renderReview();
     if (p.has("points")) { renderPoints(); renderTranscript(); }
-    renderCounts(); requestDraw();
+    renderCounts(); renderPipeline(); requestDraw();
   });
 }
 function renderAll() {
   renderMode(); renderFileInfo(); renderClipbar(); renderPipeline(); renderTracks(); renderRoles(); renderPinTo();
-  renderTranscript(); renderPoints(); renderReview(); renderClips(); renderMarkers(); renderCounts(); renderTabs(); renderHw(); updateTime(); requestDraw();
+  renderTranscript(); renderFixes(); renderPoints(); renderReview(); renderClips(); renderMarkers(); renderCounts(); renderTabs(); renderHw(); updateTime(); requestDraw();
   renderLibBadge(); renderRecent();
 }
 function renderFileInfo() {
@@ -1300,7 +1395,22 @@ function renderFileInfo() {
   $("tTot").textContent = fmt(S.duration);
   const audio = audioOnly();
   $("main").classList.toggle("audio-only", audio);
+  $("main").classList.toggle("no-media", !S.file);
   $("audioNote").hidden = !audio;
+}
+/** Free choices first; everything that needs a key sits in its own group. */
+function fillTProv(sel: HTMLSelectElement) {
+  if (sel.options.length) return;
+  const opt = ([k, v]: [string, (typeof TP)[string]]) => el("option", { value: k, text: v.nokey ? v.label : `${v.label} (${v.price})` });
+  const all = Object.entries(TP).filter(([k]) => tAvailable(k));
+  sel.append(...all.filter(([, v]) => v.nokey).map(opt), el("optgroup", { label: "Online, needs an API key" }, all.filter(([, v]) => !v.nokey).map(opt)));
+}
+function fillRProv(sel: HTMLSelectElement) {
+  if (sel.options.length) return;
+  const opt = ([k, v]: [string, (typeof RP)[string]]) => el("option", { value: k, text: v.label });
+  const all = Object.entries(RP).filter(([k]) => ARTIFACT || k !== "account");
+  const free = all.filter(([, v]) => v.kind === "account" || v.kind === "chat"), local = all.filter(([, v]) => v.nokey && v.kind === "oai");
+  sel.append(...free.map(opt), el("optgroup", { label: "In one press, needs an API key" }, all.filter((x) => !free.includes(x) && !local.includes(x)).map(opt)), el("optgroup", { label: "Runs on this computer" }, local.map(opt)));
 }
 function renderTracks() {
   const sel = $sel("audioTrack"); sel.textContent = "";
@@ -1308,7 +1418,7 @@ function renderTracks() {
   for (const t of S.tracks) sel.append(el("option", { value: t.n, text: `Track ${t.n}${t.name ? " · " + t.name : ""} — ${ROLES[S.roles[t.n]] || ""}` }));
   sel.value = String(S.audioTrack);
   const q = $sel("qProv");
-  if (!q.options.length) for (const [k, v] of Object.entries(TP)) if (tAvailable(k)) q.append(el("option", { value: k, text: `${v.short} — ${v.price}` }));
+  fillTProv(q);
   q.value = S.settings.tProv;
 }
 function renderRoles() {
@@ -1352,41 +1462,87 @@ $("listen").addEventListener("change", () => {
 });
 function renderPipeline(light?: boolean) {
   if (S.busy) document.body.dataset.busy = S.busy; else delete document.body.dataset.busy;
-  document.querySelectorAll<HTMLElement>("#steps li").forEach((li) => {
-    const k = li.dataset.s as keyof AppState["pipe"] | undefined;
-    if (k) li.className = S.pipe[k] === "idle" ? "" : S.pipe[k];
-  });
-  $("barFill").style.width = (S.busy && S.prog != null ? Math.round(S.prog * 100) : S.pipe.transcribe === "done" ? 100 : 0) + "%";
+  $("barFill").style.width = (S.busy && S.prog != null ? Math.round(S.prog * 100) : 0) + "%";
   $("statusTxt").textContent = S.status;
+  $("gBar").hidden = !S.busy;
+  $("statusTxt").hidden = !S.busy && !/^(Failed|Cancelled)/.test(S.status);
   if (light) return;
-  const tb = S.busy ? null : transcribeBlocker();
-  $btn("goBtn").disabled = !!S.busy || !!tb; $btn("cancelBtn").hidden = !S.busy;
-  why($("whyNot"), S.busy ? "" : tb?.[0], tb?.[1], tb?.[2]);
-  const partial = canResumeCurrentTr();
-  $btn("goBtn").textContent = partial ? "Continue transcribing" : S.segments.length ? "Transcribe again" : "Transcribe";
+  renderGuide();
   $btn("remuxBtn").disabled = !!S.busy;
   renderReviewButtons();
 }
-function renderHw() {
-  const box = $("hwBox"), prov = TP[S.settings.tProv];
-  if (ARTIFACT || prov.kind !== "browser") { box.hidden = true; return; }
-  box.hidden = false; box.textContent = "";
-  const D = S.duration, gpu = P.webgpu;
-  const lines = [
-    el("b", { text: "In-browser Whisper runs on your own PC. " }),
-    "It needs a modern browser (Chrome or Edge) and ideally a decent graphics card. On a weak PC or a laptop it can take longer than the video itself. The first run downloads the model (",
-    (BROWSER_MODELS.find((m) => m.id === S.settings.bModel) || BROWSER_MODELS[0]).mb + " MB), then it's cached.",
-  ];
-  box.append(...lines);
-  const st = gpu == null ? "Checking your graphics card…" : gpu ? "Your browser can use your graphics card (WebGPU): good." : "No WebGPU here, so it will run on your CPU: slow. Chrome/Edge with an up-to-date GPU driver fixes that, or use Groq (cheap, fast).";
-  box.append(el("div", { class: "small", style: "margin-top:4px", text: st }));
-  if (D && gpu != null) {
-    const [lo, hi] = browserEta(D, S.settings.bModel, gpu);
-    const span = (a: number, b: number) => (b < 90 ? `${Math.max(5, Math.round(a))}–${Math.max(10, Math.round(b))} seconds` : `${Math.max(1, Math.round(a / 60))}–${Math.max(2, Math.round(b / 60))} minutes`);
-    const len = D < 90 ? `${Math.round(D)}-second` : `${Math.round(D / 60)}-minute`;
-    box.append(el("div", { class: "small", text: `Rough estimate for this ${len} video: ${span(lo, hi)}, plus the one-time download. You'll see the real speed after the first part.` }));
-  }
+/** Which of the three steps the project is at. */
+function guideStep(): 1 | 2 | 3 {
+  if (S.busy === "transcribe" || S.busy === "download") return 1;
+  if (S.busy === "draft") return 2;
+  if (!S.segments.length || canResumeCurrentTr()) return 1;
+  return Object.keys(S.rv.sections).length || S.points.points.some((p) => p.ai) ? 3 : 2;
 }
+function renderGuide() {
+  const step = guideStep(), s = S.settings, prov = TP[s.tProv], here = prov.kind === "browser" && !ARTIFACT;
+  document.querySelectorAll<HTMLElement>("#steps li").forEach((li) => { const n = +(li.dataset.s || 0); li.className = n < step ? "done" : n === step ? "active" : ""; });
+  const partial = canResumeCurrentTr();
+  const left = unreviewedDrafts(S.rv, reviewBuckets(), S.points.points).length, heard = S.fixes.filter((f) => fixLines(S.segments, f).length).length;
+  const auto = s.rProv !== "chat" && s.rProv !== "account" && s.rProv !== "anthropic";
+  $("gTitle").textContent = step === 1 ? "Turn your talking into text" : step === 2 ? (auto ? "Let the AI sort it" : "Let Claude sort it") : left ? "Check it" : "Ready to share";
+  $("gText").textContent = step === 1
+    ? (S.busy ? "You can keep watching while this runs." : here ? `Free, on this computer. ${etaText()}` : `Uses ${prov.short} (${prov.price}).`)
+    : step === 2 ? "It reads the whole transcript, sorts the good moments into your buckets, writes a first draft, picks clips and spots misheard words."
+    : [left ? `${left} section${left === 1 ? "" : "s"} to check.` : "Every section is checked.", heard ? `${heard} word${heard === 1 ? "" : "s"} may be misheard.` : ""].filter(Boolean).join(" ");
+  $("gQual").hidden = step !== 1 || !here || !!S.busy;
+  const gm = $sel("gModel");
+  if (!gm.options.length) for (const m of BROWSER_MODELS) gm.append(el("option", { value: m.id, text: m.label }));
+  gm.value = s.bModel;
+  const got = P.models?.has(s.bModel);
+  $("gModelState").textContent = got ? "✓ Downloaded" : ""; $("gDownload").hidden = got !== false;
+  const tb = S.busy ? null : transcribeBlocker(), db = S.busy ? null : draftBlocker();
+  $("goBtn").hidden = step !== 1; $btn("goBtn").disabled = !!S.busy || !!tb;
+  $btn("goBtn").textContent = partial ? "Continue the transcript" : "Write the transcript";
+  $("trImport2").hidden = step !== 1 || !!S.busy;
+  $("fillBtn").hidden = step !== 2; $btn("fillBtn").disabled = !!S.busy || !!db;
+  $("checkBtn").hidden = step !== 3; $("checkBtn").textContent = left ? "Check my review" : "Share my review";
+  $("fixBtn").hidden = step !== 3 || !heard;
+  $("againBtn").hidden = step !== 3; $btn("againBtn").disabled = !!db;
+  $btn("cancelBtn").hidden = !S.busy;
+  $("redoBtn").hidden = !S.segments.length || partial; $btn("redoBtn").disabled = !!S.busy || !!tb;
+  const block = step === 1 ? tb : db;
+  why($("whyNot"), block?.[0], block?.[1], block?.[2]);
+}
+/** One line on how long the free transcript takes here. */
+function etaText() {
+  const D = S.duration, gpu = P.webgpu;
+  if (!D || gpu == null) return "";
+  const [lo, hi] = browserEta(D, S.settings.bModel, gpu), min = (t: number) => Math.max(1, Math.round(t / 60));
+  return `${min(lo) === min(hi) ? `About ${min(hi)}` : `Roughly ${min(lo)} to ${min(hi)}`} minutes for this recording${gpu ? "." : ", because this browser can't use your graphics card. Chrome or Edge may be faster."}`;
+}
+const renderHw = () => renderGuide();
+/** Which Whisper models are already in the browser's storage. */
+async function checkModels() {
+  if (ARTIFACT) return;
+  try {
+    const lw = await loadWhisper(), got = new Set<string>();
+    for (const m of BROWSER_MODELS) if (await lw.hasModel(m.id)) got.add(m.id);
+    P.models = got;
+  } catch { P.models = new Set(); }
+  renderGuide();
+}
+async function downloadModel() {
+  if (S.busy) return;
+  S.busy = "download"; S.prog = 0; S.cancel = { conv: null, cancelled: false }; setProg(0, "Starting the download…"); renderPipeline();
+  try {
+    await (await loadWhisper()).preloadWhisper(S.settings.bModel, (msg, f) => setProg(f, msg));
+    S.status = "Ready."; toast("Downloaded. You only need to do this once.", "ok");
+  } catch (e) { S.status = isCancel(e) ? "Cancelled." : "Failed: " + errText(e).split("\n")[0]; if (!isCancel(e)) toast(errText(e), "error"); }
+  finally { S.busy = null; renderPipeline(); void checkModels(); }
+}
+$("gDownload").addEventListener("click", downloadModel);
+$("gModel").addEventListener("change", (e) => { S.settings.bModel = (e.target as HTMLSelectElement).value; saveSettings(); renderSettingsFields(); renderGuide(); });
+$("fillBtn").addEventListener("click", () => runDraft());
+$("againBtn").addEventListener("click", () => runDraft());
+$("redoBtn").addEventListener("click", () => runTranscribe());
+const showPanel = (t: TabId, id: string) => { setTab(t); $(id).scrollIntoView({ block: "start", behavior: "smooth" }); };
+$("checkBtn").addEventListener("click", () => showPanel("R", unreviewedDrafts(S.rv, reviewBuckets(), S.points.points).length ? "right" : "exportCard"));
+$("fixBtn").addEventListener("click", () => showPanel("T", "right"));
 function renderClipbar() {
   const bar = $("clipbar"); bar.textContent = "";
   S.settings.presets.forEach((n, i) => bar.append(el("button", { class: "btn", type: "button", "data-i": i, text: `Save last ${n}s`, "aria-keyshortcuts": String(i + 1) }, " ", el("kbd", { text: i + 1 }))));
@@ -1407,7 +1563,7 @@ function renderCounts() {
   const mkCount = S.markers.length + S.chapters.length;
   $("nM").textContent = mkCount ? String(mkCount) : "";
   $("nP").textContent = S.points.points.length ? String(S.points.points.length) : "";
-  const d = unreviewedDrafts(S.rv, sectionBuckets(S.mode, S.points.points, S.rv)).length;
+  const d = unreviewedDrafts(S.rv, sectionBuckets(S.mode, S.points.points, S.rv), S.points.points).length;
   $("nR").textContent = d ? `${d} to check` : "";
 }
 
@@ -1434,7 +1590,7 @@ let segEls: HTMLDivElement[] = [], curSeg = -1, lastScroll = 0;
 function renderTranscript() {
   const list = $("segList"); list.textContent = ""; segEls = []; curSeg = -1;
   if (!S.segments.length && S.busy === "transcribe") { list.append(skeleton(6)); return; }
-  if (!S.segments.length) { list.append(el("div", { class: "emptynote", text: "No transcript yet. Press Transcribe, or import a transcript you already have." })); return; }
+  if (!S.segments.length) { list.append(el("div", { class: "emptynote", text: "No transcript yet." })); return; }
   const q = $in("trSearch").value.trim().toLowerCase(), frag = document.createDocumentFragment();
   const pinned = new Set(S.points.points.map((p) => p.time));
   S.segments.forEach((g, i) => {
@@ -1507,8 +1663,9 @@ async function importTranscript(f: File) {
   try {
     const segs = parseTranscriptFile(await f.text(), f.name, S.duration);
     if (!segs.length) throw new Error("no text found in that file");
-    S.segments = segs; S.tr = null; S.pipe.transcribe = "done"; S.status = `Imported ${segs.length} lines.`;
-    changed("segments"); setTab("T"); toast(`Imported ${segs.length} lines.`, "ok");
+    S.segments = segs; S.tr = null; S.fixes = [];
+    if (!S.duration) S.duration = segs[segs.length - 1].e; S.pipe.transcribe = "done"; S.status = `Imported ${segs.length} lines.`;
+    changed("segments"); renderFileInfo(); setTab("T"); toast(`Transcript ready: ${segs.length} lines.`, "ok");
   } catch (err) { toast("Import failed: " + errText(err) + ". Use an .srt, .vtt, .txt or Deepgram .json file.", "error"); }
 }
 $("trSrt").addEventListener("click", () => (S.segments.length ? saveOut("transcript.srt", toSRT(S.segments), "application/x-subrip") : toast("No transcript to export yet.", "error")));
@@ -1546,16 +1703,20 @@ function renderPoints() {
   const list = $("ptList"); list.textContent = "";
   const pts = filterPoints(S.points.points, S.ptFilter);
   if (!pts.length) {
-    list.append(el("div", { class: "emptynote", text: S.points.points.length ? "No points in this bucket." : "No points yet. Press P (or \"Pin point\") while watching, or \"Pin\" on a transcript line. Points steer the AI and become field notes on your review page." }));
+    list.append(el("div", { class: "emptynote", text: S.points.points.length ? "No points in this bucket." : "No points yet. Claude fills these from your transcript. You can add your own with Pin." }));
     return;
   }
+  // With every bucket showing, group the points so it reads like the review.
+  if (!S.ptFilter) { const order = bucketsFor(S.mode).map((b) => b.id); pts.sort((a, b) => (order.indexOf(a.bucket) + 1 || 99) - (order.indexOf(b.bucket) + 1 || 99) || a.time - b.time); }
+  let last = "";
   for (const p of pts) {
+    if (!S.ptFilter && p.bucket !== last) { last = p.bucket; list.append(el("h4", { class: "sec", text: bucketLabel(last).replace(/ \(rapid\)$/, "") })); }
     const sel = el("select", { "data-b": p.id, "aria-label": "Bucket", style: "width:auto;flex:1 1 140px" }) as HTMLSelectElement; bucketOptions(sel, p.bucket);
     const img = el("img", { class: "shot", alt: `Screenshot at ${fmt(p.shot_time ?? p.time)}`, hidden: !p.screenshot }) as HTMLImageElement;
     if (p.screenshot) shotUrl(p.screenshot).then((u) => { if (u) img.src = u; else img.hidden = true; });
     list.append(el("div", { class: "item pt", "data-id": p.id },
       el("div", { class: "hd" },
-        el("button", { class: "btn sm mono", type: "button", "data-a": "seek", text: fmt(p.time), title: "Jump there" }), sel,
+        el("button", { class: "btn sm mono", type: "button", "data-a": "seek", text: fmt(p.time), title: "Jump there" }), sel, p.ai ? el("span", { class: "pill draft", text: "AI, not checked" }) : null,
         el("button", { class: "btn sm danger", type: "button", "data-a": "del", text: "Delete" })),
       p.quote ? el("q", { text: p.quote }) : null,
       el("textarea", { id: "pt-" + p.id, "data-t": p.id, rows: 2, placeholder: "Your note — what you think about this moment", "aria-label": "Point note" }, p.text),
@@ -1604,11 +1765,11 @@ $("ptList").addEventListener("click", async (e) => {
 });
 $("ptList").addEventListener("input", (e) => {
   if (!(e.target instanceof HTMLTextAreaElement)) return;
-  const id = e.target.dataset.t; if (id) { updatePoint(S.points, id, { text: e.target.value }); schedulePersist(); renderCounts(); }
+  const id = e.target.dataset.t; if (id) { updatePoint(S.points, id, { text: e.target.value, ai: undefined }); schedulePersist(); renderCounts(); }
 });
 $("ptList").addEventListener("change", (e) => {
   if (!(e.target instanceof HTMLSelectElement)) return;
-  const id = e.target.dataset.b; if (id) { updatePoint(S.points, id, { bucket: e.target.value }); changed("points"); }
+  const id = e.target.dataset.b; if (id) { updatePoint(S.points, id, { bucket: e.target.value, ai: undefined }); changed("points", "review"); }
 });
 $("ptAdd").addEventListener("click", () => { if (needFile("pin points at the playhead")) { const p = pinPoint(video.currentTime, curQuote()); setTab("P"); setTimeout(() => $("pt-" + p.id)?.focus(), 50); } });
 $("pinBtn").addEventListener("click", () => { if (needFile("pin points")) pinPoint(video.currentTime, curQuote()); });
@@ -1618,21 +1779,22 @@ const curQuote = () => (curSeg >= 0 && S.segments[curSeg] ? S.segments[curSeg].t
 const reviewBuckets = () => sectionBuckets(S.mode, S.points.points, S.rv);
 function exportBlocker(): string | null {
   const b = reviewBuckets();
-  if (!b.length && !S.rv.verdict.trim()) return "Nothing to export yet. Pin points or press \"Begin the exegesis\" first.";
-  const d = unreviewedDrafts(S.rv, b);
-  if (d.length) return `${d.length} section(s) still hold unchecked AI text: ${d.map((x) => bucketLabel(x).replace(/ \(rapid\)$/, "")).join(", ")}. Read each one, fix anything wrong, then press "I've reviewed this" (or "Mark all as reviewed").`;
+  if (!b.length && !S.rv.verdict.trim()) return "Nothing to share yet. Fill your review first.";
+  const d = unreviewedDrafts(S.rv, b, S.points.points);
+  if (d.length) return `Check these first: ${d.map((x) => bucketLabel(x).replace(/ \(rapid\)$/, "")).join(", ")}.`;
   return null;
 }
 function renderReviewButtons() {
   const db = S.busy ? null : draftBlocker();
   $btn("draftBtn").disabled = !!S.busy || !!db;
-  $btn("draftBtn").textContent = Object.keys(S.rv.sections).length ? "Redraft unchecked sections" : "Begin the exegesis";
+  $btn("draftBtn").textContent = Object.keys(S.rv.sections).length ? "Fill unchecked sections again" : "Fill my review";
+  $("draftBtn").className = Object.keys(S.rv.sections).length ? "btn sm" : "btn primary big";
   why($("draftWhy"), S.busy === "draft" ? "" : db?.[0], db?.[1], db?.[2]);
   const xb = exportBlocker();
   for (const id of ["dlHtml", "dlMd", "dlZip", "cpItch", "cpMd"]) $btn(id).disabled = !!xb;
   why($("exportWhy"), xb);
   const rp = RP[S.settings.rProv];
-  $("draftInfo").textContent = `AI: ${rp.label.split(" (")[0]} · ${$sel("sStyle").selectedOptions[0]?.textContent || S.settings.style} · ${S.settings.length}`;
+  $("draftInfo").textContent = rp.kind === "chat" ? "Free, no API key" : `With ${rp.label.split(" (")[0]}`;
 }
 function renderReview() {
   const set = (id: string, v: string) => { const f = $in(id); if (document.activeElement !== f) f.value = v; };
@@ -1645,28 +1807,28 @@ function renderReview() {
   list.textContent = "";
   if (!buckets.length && S.busy === "draft") { list.append(skeleton(4)); return; }
   if (!buckets.length) {
-    const plan = exegesisBuckets(S.mode, S.points.points).map((b) => bucketLabel(b).replace(/ \(rapid\)$/, "")).join(", ");
-    list.append(el("div", { class: "emptynote", text: `Press "Begin the exegesis" and the AI drafts these sections from your commentary: ${plan}. You check and edit every one before anything is exported.` }));
+    list.append(el("div", { class: "emptynote", text: "Claude writes a first draft of each section here. You check every one before you share it." }));
   }
   for (const b of buckets) {
-    const s = S.rv.sections[b], draft = !!(s?.draft && s.prose.trim()), n = S.points.points.filter((p) => p.bucket === b).length;
+    const s = S.rv.sections[b], draft = !!(s?.draft && s.prose.trim()), pts = S.points.points.filter((p) => p.bucket === b).sort((x, y) => x.time - y.time), n = pts.length, aiPts = pts.some((p) => p.ai);
     list.append(el("div", { class: "item sec-item" + (draft ? " draft" : ""), "data-b": b },
       el("div", { class: "hd" },
         el("b", { text: bucketLabel(b).replace(/ \(rapid\)$/, "") }),
-        n ? el("span", { class: "muted small", text: `${n} point${n === 1 ? "" : "s"}` }) : null,
-        s?.prose.trim() ? el("span", { class: "pill " + (draft ? "draft" : "ok"), text: draft ? "AI draft — not checked" : "Checked" }) : el("span", { class: "pill", text: "Empty" }),
+        s?.prose.trim() ? el("span", { class: "pill " + (draft ? "draft" : "ok"), text: draft ? "AI draft, not checked" : "Checked" }) : aiPts ? el("span", { class: "pill draft", text: "AI points, not checked" }) : el("span", { class: "pill", text: "Empty" }),
         el("div", { class: "grow" }),
-        draft ? el("button", { class: "btn sm primary", type: "button", "data-a": "sign", text: "I've reviewed this ✓" }) : null),
-      el("textarea", { "data-sec": b, id: "sec-" + b, rows: 4, "aria-label": bucketLabel(b) + " section", placeholder: "Write this section, or let the AI draft it." }, s?.prose || "")));
+        draft || aiPts ? el("button", { class: "btn sm primary", type: "button", "data-a": "sign", text: "Looks right ✓" }) : null),
+      el("textarea", { "data-sec": b, id: "sec-" + b, rows: 4, "aria-label": bucketLabel(b) + " section", placeholder: "Write this section" }, s?.prose || ""),
+      n ? el("details", { class: "obs-details", open: aiPts }, el("summary", { text: `${n} point${n === 1 ? "" : "s"}` }),
+        pts.map((p) => el("div", { class: "secpt" }, el("button", { class: "tc", type: "button", "data-seek": p.time, title: "Jump there", text: fmt(p.time) }), el("span", {}, p.text || "(no note)", p.quote ? el("q", { text: p.quote }) : null)))) : null));
   }
   renderDraftBanner(buckets);
   renderReviewButtons();
   renderCounts();
 }
 function renderDraftBanner(buckets: readonly string[]) {
-  const d = unreviewedDrafts(S.rv, buckets);
+  const d = unreviewedDrafts(S.rv, buckets, S.points.points);
   $("draftBanner").hidden = !d.length;
-  $("draftBannerTxt").textContent = `${d.length} section${d.length === 1 ? " is" : "s are"} AI text you haven't checked yet. The AI only knows what you said, but it can still get things wrong.`;
+  $("draftBannerTxt").textContent = `${d.length} section${d.length === 1 ? "" : "s"} to check. The AI can get things wrong.`;
 }
 $("secList").addEventListener("input", (e) => {
   if (!(e.target instanceof HTMLTextAreaElement)) return;
@@ -1678,17 +1840,21 @@ $("secList").addEventListener("input", (e) => {
 });
 $("secList").addEventListener("focusout", () => setTimeout(() => { if (!(document.activeElement as HTMLElement | null)?.dataset?.sec) renderReview(); }, 0));
 $("secList").addEventListener("click", (e) => {
+  const jump = (e.target as Element).closest<HTMLElement>("button[data-seek]"); if (jump) { seek(+jump.dataset.seek!); return; }
   const btn = (e.target as Element).closest<HTMLElement>("button[data-a=sign]"); if (!btn) return;
   const item = btn.closest<HTMLElement>(".item"); if (!item) return;
   const b = item.dataset.b || "";
   if (S.rv.sections[b]) S.rv.sections[b].draft = false;
-  changed("review");
+  for (const p of S.points.points) if (p.bucket === b) delete p.ai;
+  changed("review", "points");
 });
 $("signAll").addEventListener("click", () => {
-  const was = reviewBuckets().filter((b) => S.rv.sections[b]?.draft);
+  const was = reviewBuckets().filter((b) => S.rv.sections[b]?.draft), pts = S.points.points.filter((p) => p.ai);
+  const n = unreviewedDrafts(S.rv, reviewBuckets(), S.points.points).length;
   for (const b of was) S.rv.sections[b].draft = false;
-  changed("review");
-  undoToast(`Marked ${was.length} section${was.length === 1 ? "" : "s"} as reviewed.`, () => { for (const b of was) if (S.rv.sections[b]) S.rv.sections[b].draft = true; changed("review"); });
+  for (const p of pts) delete p.ai;
+  changed("review", "points");
+  undoToast(`Marked ${n} section${n === 1 ? "" : "s"} as checked.`, () => { for (const b of was) if (S.rv.sections[b]) S.rv.sections[b].draft = true; for (const p of pts) p.ai = true; changed("review", "points"); });
 });
 $("modeSeg").addEventListener("click", (e) => { const b = (e.target as Element).closest<HTMLElement>("button[data-mode]"); if (!b) return; S.mode = b.dataset.mode as Mode; renderPinTo(); changed("review", "points"); });
 for (const [id, fn] of [
@@ -2034,21 +2200,20 @@ function renderSettingsFields() {
   const s = S.settings, tp = TP[s.tProv], rp = RP[s.rProv];
   $("setNote").textContent = ARTIFACT
     ? "API keys are stored only on this computer (in ~/.aggy-exegesis/settings.json with the desktop app, otherwise in this browser) and are only sent to the provider you pick."
-    : "API keys are stored only in this browser and are only ever sent to the provider you pick. Anyone using this browser profile can see them, so don't use a shared computer.";
+    : "You don't need to change anything here. If you add an API key, it stays in this browser and only goes to the service you pick. Don't add one on a shared computer.";
   const tsel = $sel("sTProv");
-  if (!tsel.options.length) for (const [k, v] of Object.entries(TP)) if (tAvailable(k)) tsel.append(el("option", { value: k, text: `${v.label} — ${v.price}` }));
+  fillTProv(tsel);
   const rsel = $sel("sRProv");
-  if (!rsel.options.length) for (const [k, v] of Object.entries(RP)) if (ARTIFACT || k !== "account") rsel.append(el("option", { value: k, text: v.label }));
+  fillRProv(rsel);
   for (const o of rsel.options) if (o.value === "account") o.disabled = !P.sample || S.sampleDenied;
   tsel.value = s.tProv; rsel.value = s.rProv;
-  const tCors = !ARTIFACT && tp.cors === "maybe" ? " · may not work from a browser (untested)" : "";
-  $("tPrice").textContent = tp.price + (tp.kind === "browser" ? "" : " · rough list price") + tCors + (ARTIFACT && !hasFs() && tp.kind !== "browser" ? " · needs the Claude desktop app" : "");
+  const tCors = !ARTIFACT && tp.cors === "maybe" ? ". May not work from a web page." : "";
+  $("tPrice").textContent = tp.price + (tp.kind === "browser" ? "" : ", rough price") + tCors + (ARTIFACT && !hasFs() && tp.kind !== "browser" ? " · needs the Claude desktop app" : "");
   $("browserBox").hidden = tp.kind !== "browser";
   const bs = $sel("sBModel");
   if (!bs.options.length) for (const m of BROWSER_MODELS) bs.append(el("option", { value: m.id, text: m.label }));
   bs.value = s.bModel;
-  $("hwNote").textContent = "Runs on your own PC: no key, nothing uploaded. Needs Chrome or Edge, ideally with a decent graphics card. On weak PCs or laptops it can take longer than the video itself. The first run downloads the model. " +
-    (P.webgpu == null ? "" : P.webgpu ? "Your browser has WebGPU (graphics card): good." : "Your browser has no WebGPU, so it will run on the CPU: slow.");
+  $("hwNote").textContent = "Free, no key, and nothing is uploaded. Best in Chrome or Edge on a computer with a graphics card.";
   $("rowTUrl").hidden = !tp.custom; $in("sTUrl").value = s.tUrl;
   $("rowTKey").hidden = !!tp.nokey; $in("sTKey").value = s.tKeys[s.tProv] || "";
   const kl = $<HTMLAnchorElement>("tKeyLink"); kl.hidden = !(tp.keyUrl && tp.keyUrl.startsWith("https://")); if (!kl.hidden) kl.href = tp.keyUrl!;
@@ -2058,15 +2223,15 @@ function renderSettingsFields() {
   $in("sTModel").placeholder = tp.model || "";
   $in("sTLang").value = s.tLang; $("localBox").hidden = tp.kind !== "local";
   $sel("sLocalPreset").value = s.localPreset; $in("sLocalCmd").value = s.localCmd; $sel("sAudioFmt").value = s.audioFmt;
-  $("rNote").textContent = rp.kind === "account" ? (P.sample && !S.sampleDenied ? "Uses your claude.ai account. The first draft asks for your OK." : "Not available here.")
-    : ARTIFACT ? "Goes through the Claude desktop app (curl)." : rp.cors === "maybe" ? "May not work from a browser (untested). If it fails, try Gemini, OpenAI, Anthropic, Groq or OpenRouter." : rp.nokey ? "" : "Called straight from your browser.";
+  $("rNote").textContent = rp.kind === "chat" ? "Copy, paste into Claude, paste the answer back. Free, no key." : rp.kind === "account" ? (P.sample && !S.sampleDenied ? "Uses your claude.ai account. The first draft asks for your OK." : "Not available here.")
+    : ARTIFACT ? "Goes through the Claude desktop app (curl)." : rp.cors === "maybe" ? "May not work from a web page. If it fails, use copy and paste." : "";
   if (!ARTIFACT && (s.rProv === "ollama" || s.rProv === "lmstudio")) $("rNote").textContent += " Local servers must allow this site: for Ollama set OLLAMA_ORIGINS=* ; in LM Studio turn on CORS.";
   $("rowRBase").hidden = rp.kind !== "oai";
   $in("sRBase").value = s.rBases[s.rProv] || rp.base || "";
   $in("sRBase").placeholder = rp.base || "";
-  $("rowRKey").hidden = rp.kind === "account" || !!rp.nokey; $in("sRKey").value = s.rKeys[s.rProv] || "";
+  $("rowRKey").hidden = rp.kind === "account" || rp.kind === "chat" || !!rp.nokey; $in("sRKey").value = s.rKeys[s.rProv] || "";
   const rl = $<HTMLAnchorElement>("rKeyLink"); rl.hidden = !(rp.keyUrl && rp.keyUrl.startsWith("https://")); if (!rl.hidden) rl.href = rp.keyUrl!;
-  $("rowRModel").hidden = rp.kind === "account";
+  $("rowRModel").hidden = rp.kind === "account" || rp.kind === "chat";
   $in("sRModel").value = s.rModels[s.rProv] || rp.model || "";
   $in("sRModel").placeholder = rp.model || "";
   $sel("sStyle").value = s.style; $sel("sLength").value = s.length; $sel("sClipMode").value = s.clipMode; $sel("sBg").value = s.socialsBg; $in("sOutDir").value = s.outDir; $in("sSite").value = s.site;
@@ -2151,69 +2316,24 @@ for (const id of ["settings", "library", "preview"] as const) $(id).addEventList
 interface TourPage { title: string; render: () => HTMLElement[] }
 const TOUR_PAGES: TourPage[] = [
   {
-    title: "Welcome to Aggy Exegesis",
+    title: "1. Get the words",
     render: () => [
-      el("p", { text: "Turn a gameplay recording — with you rambling over it — into a searchable transcript, ready-to-post clips, and a structured review draft." }),
-      el("ul", {},
-        el("li", {}, el("b", { text: "Private & local-first: " }), "your video never leaves your computer. Sessions, points, and screenshots stay in your browser."),
-        el("li", {}, el("b", { text: "Built for demo days: " }), "drop one recording or a whole batch to queue them up and work through them in order."),
-        el("li", {}, el("b", { text: "No AI slop: " }), "the AI only reorganizes what you actually said, never invents details, never sets a score, and locks exports until you check each section."),
-      ),
+      el("p", { text: "Drop in a recording, a stream VOD, or just the audio. Then press Write the transcript." }),
+      el("p", { text: ARTIFACT ? "Already have a transcript? Drop that in instead." : "It's free and runs on your computer. The first time, it downloads a small speech model. Already have a transcript? Drop that in instead." }),
     ],
   },
   {
-    title: "1. Record in OBS with 3 audio tracks",
-    render: () => {
-      const dl = el("a", { href: "./obs-profile.zip", class: "btn sm primary", download: true, text: "Download OBS profile (.zip)" }) as HTMLAnchorElement;
-      patchObsLink(dl, "Get OBS profile on GitHub");
-      return [
-        el("p", { text: "Aggy Exegesis doesn't record — OBS does. Splitting your mic and game onto separate tracks gives you clean transcripts and commentary-free clips." }),
-        el("ul", {},
-          el("li", {}, el("b", { text: "Track 1 (Mixed): " }), "game + mic together."),
-          el("li", {}, el("b", { text: "Track 2 (Mic): " }), "your commentary only — what gets transcribed."),
-          el("li", {}, el("b", { text: "Track 3 (Game): " }), "game audio only — used for Clean clips."),
-          el("li", {}, el("b", { text: "Format: " }), "record MKV (crash-safe) with ", el("b", { text: "Automatically remux to MP4" }), " ticked, then drop the ", el("code", { text: ".mp4" }), " here."),
-        ),
-        el("div", { class: "row" }, dl, el("span", { class: "muted small", text: "Includes basic.ini + scene collection. Records with x264 (CPU) so it works anywhere; switch to your graphics card's encoder in OBS if the game stutters." })),
-      ];
-    },
-  },
-  {
-    title: "2. Drop your video & transcribe",
+    title: "2. Let Claude sort it",
     render: () => [
-      el("p", { text: "Drop your recording onto the window (or drop several at once to build a demo-day queue in the Library)." }),
-      el("ul", {},
-        el("li", {}, el("b", { text: ARTIFACT ? "Cloud or local CLI: " : "Free in-browser Whisper: " }), ARTIFACT
-          ? "inside the Claude desktop app, pick Groq, OpenAI, or a local Whisper command in Settings."
-          : "runs right on your PC with no API key (fast with WebGPU; slow on CPU)."),
-        el("li", {}, el("b", { text: "Fast & cheap cloud option: " }), "Groq Whisper costs pennies per hour of audio — plug a key into Settings."),
-        el("li", {}, el("b", { text: "Already have a transcript? " }), "Import an ", el("code", { text: ".srt" }), ", ", el("code", { text: ".vtt" }), " or ", el("code", { text: ".txt" }), " file, or the ", el("code", { text: ".json" }), " file from Deepgram. Export SRT turns any of them into subtitles."),
-      ),
+      el("p", { text: "Press Fill my review. Claude reads everything you said and sorts the good moments into buckets: Character, Camera, Controls, The Good, The Bad and more." }),
+      el("p", { text: ARTIFACT ? "It uses your Claude account. No API key." : "No API key needed: copy, paste it into Claude, and paste the answer back." }),
     ],
   },
   {
-    title: "3. Scrub, pin points & cut clips",
+    title: "3. Check it and share it",
     render: () => [
-      el("p", { text: "Watch your playthrough alongside the clickable transcript to mark moments as you go." }),
-      el("ul", {},
-        el("li", {}, el("b", { text: "Pin review points: " }), "press ", el("kbd", { text: "P" }), " or click ", el("b", { text: "Pin" }), " on any transcript line to sort it into a bucket (3Cs, Good/Bad/Ugly, etc.) and grab a screenshot."),
-        el("li", {}, el("b", { text: "Instant clips: " }), "press ", el("kbd", { text: "1" }), "–", el("kbd", { text: "4" }), " to save the last N seconds, or set ", el("kbd", { text: "[" }), " / ", el("kbd", { text: "]" }), " and press ", el("kbd", { text: "C" }), "."),
-        el("li", {}, el("b", { text: "Export presets: " }), "Original (lossless), Discord (≤19 MB), 4chan (≤4 MB silent WebM), or Socials (16:9 + 9:16 + 1:1)."),
-      ),
-    ],
-  },
-  {
-    title: "4. Draft the review & export",
-    render: () => [
-      el("p", { text: "Open the Review tab, pick Full review or Demo-day quick take, and press Begin the exegesis." }),
-      el("ul", {},
-        el("li", {}, el("b", { text: "You stay in control: " }), "edit every AI-drafted section and press ", el("b", { text: "I've reviewed this ✓" }), " before exporting. Only you set the score."),
-        el("li", {}, el("b", { text: "Export anywhere: " }), "download ", el("code", { text: "review.md" }), ", standalone ", el("code", { text: "review.html" }), ", a full ", el("code", { text: "review-site.zip" }), " with screenshots, or copy a paste-ready itch.io comment."),
-      ),
-      el("div", { class: "row" },
-        el("button", { class: "btn sm", type: "button", text: "Configure AI / API keys in Settings", onclick: () => { closeTour(); openSettings(); } }),
-        el("span", { class: "muted small", text: "You can reopen this guide anytime from the Guide button." }),
-      ),
+      el("p", { text: "Read each section and press Looks right. Click any time to jump to that moment." }),
+      el("p", { text: "Then share it as a web page, a text file or an itch.io comment, and save the clips you like. You set the score, never the AI." }),
     ],
   },
 ];
@@ -2240,7 +2360,6 @@ function closeTour() {
   lsSet("rd:onboarded", "1");
 }
 $("tourBtn").addEventListener("click", () => openTour(0));
-$("obsTourBtn").addEventListener("click", () => openTour(0));
 $("tourSkip").addEventListener("click", closeTour);
 $("tourPrev").addEventListener("click", () => { if (tourPage > 0) { tourPage--; renderTour(); } });
 $("tourNext").addEventListener("click", () => { if (tourPage < TOUR_PAGES.length - 1) { tourPage++; renderTour(); } else closeTour(); });
@@ -2255,14 +2374,14 @@ async function takeFiles(files: FileList | File[]) {
   if (S.busy) { toast("Finish or cancel the current task before opening another video.", "error"); return; }
   const vids = [...files].filter((f) => isMediaFile(f.name, f.type));
   const tr = [...files].find((f) => /\.(srt|vtt|txt|json)$/i.test(f.name));
-  if (!vids.length && tr) { if (S.sid) void importTranscript(tr); else toast("Open the recording first, then drop its transcript here.", "error"); return; }
+  if (!vids.length && tr) { void (S.sid ? importTranscript(tr) : openTranscriptOnly(tr)); return; }
   if (!vids.length) { if (files.length) toast("That isn't a video or audio file. Drop a recording (MKV, MP4) or its audio (M4A, MP3).", "error"); return; }
   if (!$("tour").hidden) closeTour();
   $("library").hidden = true;
   const pending = S.pendingOpen; S.pendingOpen = null;
-  if (pending) return loadFile(vids[0], pending);
-  if (vids.length > 1) return addRecordings(vids);
-  return loadFile(vids[0]);
+  if (!pending && vids.length > 1) return addRecordings(vids);
+  await loadFile(vids[0], pending ?? undefined);
+  if (tr && S.file === vids[0]) await importTranscript(tr);
 }
 $("fileIn").addEventListener("change", (e) => { const inp = e.target as HTMLInputElement; const f = [...(inp.files || [])]; inp.value = ""; void takeFiles(f); });
 addEventListener("dragover", (e) => { e.preventDefault(); $("drop").classList.add("over"); });
@@ -2295,6 +2414,7 @@ document.querySelectorAll<HTMLElement>(".tabs button").forEach((b) => b.addEvent
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (!$("tour").hidden) closeTour();
+    if (!$("chat").hidden) closeChat();
     if (!$("settings").hidden) closeSettings();
     if (!$("library").hidden) $("library").hidden = true;
     if (!$("preview").hidden) closePreview();
@@ -2309,7 +2429,7 @@ addEventListener("keydown", (e) => {
   }
   const t = e.target as HTMLElement | null;
   if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
-  if (e.ctrlKey || e.metaKey || e.altKey || !S.file || !$("settings").hidden || !$("library").hidden || !$("preview").hidden) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || !S.file || !$("settings").hidden || !$("library").hidden || !$("preview").hidden || !$("chat").hidden) return;
   const k = e.key; let used = true;
   if (k === " ") { if (t?.tagName === "BUTTON") return; togglePlay(); }
   else if (k === "ArrowLeft") seek(video.currentTime - (e.shiftKey ? 1 : 5));
@@ -2335,6 +2455,6 @@ const bootReady = (async () => {
   await loadQueue();
   await allSessions();
   renderRecent(); renderLibBadge();
-  if (!lsGet("rd:onboarded") && !sessionsCache.length && !S.sid) openTour(0);
+  void checkModels();
 })();
 initPlatform(bootReady).catch((e) => { renderMode(); toast("Startup problem: " + errText(e), "error"); });

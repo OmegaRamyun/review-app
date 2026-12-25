@@ -78,3 +78,40 @@ test("reviewMarkdown: prose, field notes, screenshots, empty sections skipped", 
   ].join("\n"));
   assert.equal(X.reviewMarkdown("", "", "", "", []), "# Untitled — review\n");
 });
+
+const said = [
+  { s: 10, e: 12, t: "Welcome to the stream." },
+  { s: 60, e: 62, t: "This McGay is great." },
+  { s: 63, e: 65, t: "The camera keeps hitting the wall," },
+  { s: 65, e: 67, t: "and I can't see a thing." },
+  { s: 120, e: 122, t: "mcgay. I love McGay's music." },
+];
+test("AI points land in buckets, with the time and quote taken from the transcript", () => {
+  const raw = JSON.stringify({ sections: { camera: "It clips.", audio: "Good music." }, points: [
+    { t: "1:10", bucket: "camera", quote: "the camera keeps hitting the wall and I can't see a thing", text: "Camera clips into walls" },
+    { t: "2:00", bucket: "audio", quote: "something never said", text: "Likes the music" },
+    { t: "1:00", bucket: "nonsense", quote: "", text: "Unknown bucket" },
+    { t: "9:00", bucket: "camera", quote: "", text: "Nobody spoke here" },
+  ] });
+  const r = X.parseExegesis(raw, ["camera"], 600, said, ["camera", "audio"]);
+  assert.deepEqual(r.sections, { camera: "It clips.", audio: "Good music." });
+  assert.deepEqual(r.points, [
+    { bucket: "camera", text: "Camera clips into walls", time: 63, quote: "The camera keeps hitting the wall, and I can't see a thing." },
+    { bucket: "audio", text: "Likes the music", time: 120, quote: "mcgay. I love McGay's music." },
+  ]);
+});
+test("misheard words: only ones that are in the transcript, whole words, sentence capitals kept", () => {
+  const fixes = [{ heard: "McGay", meant: "make game" }, { heard: "mcgay", meant: "again" }, { heard: "not there", meant: "x" }, { heard: "eat", meant: "ate" }, { heard: "stream", meant: "" }];
+  const r = X.parseExegesis(JSON.stringify({ sections: { camera: "x" }, fixes }), ["camera"], 600, said);
+  assert.deepEqual(r.fixes, [fixes[0]]);
+  assert.deepEqual(X.fixLines(said, fixes[0]), [1, 4]);
+  assert.equal(X.fixText(said[1].t, fixes[0]), "This make game is great.");
+  assert.equal(X.fixText("McGay. I love McGay's music.", fixes[0]), "Make game. I love make game's music.");
+  assert.equal(X.fixText("a (b", { heard: "(b", meant: "$1" }), "a $1");
+});
+test("the prompt asks for points and fixes, and leaves out the AI's own earlier points", () => {
+  const p = [...pts(), { id: "p9", bucket: "feel", quote: "", time: 5, text: "made by the AI", screenshot: null, shot_time: null, order: 9, ai: true }];
+  const { prompt, buckets } = X.exegesisPrompt(input({ points: p }));
+  assert.match(prompt, /"points": \[/); assert.match(prompt, /"fixes": \[/);
+  assert.ok(!prompt.includes("made by the AI")); assert.ok(!buckets.includes("feel"));
+});

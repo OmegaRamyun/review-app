@@ -84,7 +84,7 @@ export function deriveStatus(s: Pick<SessionSummary, "points" | "review" | "tran
   if (review && (points || hasProse)) {
     const buckets = sectionBuckets(mode, pts, review);
     const written = buckets.every((b) => (review.sections[b]?.prose ?? "").trim() !== "");
-    if (written && review.verdict.trim() && !unreviewedDrafts(review, buckets).length) return { status: "review done", points };
+    if (written && review.verdict.trim() && !unreviewedDrafts(review, buckets, pts).length) return { status: "review done", points };
   }
   if (hasProse) return { status: "drafted", points };
   if (points) return { status: "points pinned", points };

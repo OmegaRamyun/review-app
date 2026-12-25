@@ -68,9 +68,10 @@ export function pointsIn(points: readonly Point[], bucket: string): Point[] {
   return points.filter((p) => p.bucket === bucket).sort((a, b) => a.time - b.time || a.order - b.order);
 }
 
-/** Section buckets whose prose is still an unsigned AI draft. */
-export function unreviewedDrafts(review: ReviewFile, buckets: readonly string[]): string[] {
-  return buckets.filter((b) => review.sections[b]?.draft && review.sections[b].prose.trim() !== "");
+/** Section buckets that still hold unchecked AI work: a draft, or points the AI sorted there. */
+export function unreviewedDrafts(review: ReviewFile, buckets: readonly string[], points: readonly Point[] = []): string[] {
+  const ai = new Set(points.filter((p) => p.ai).map((p) => p.bucket));
+  return buckets.filter((b) => ai.has(b) || (review.sections[b]?.draft && review.sections[b].prose.trim() !== ""));
 }
 
 // ---------- AI draft ----------
@@ -245,7 +246,7 @@ export function renderPage(input: PageInput): string {
   const buckets = sectionBuckets(mode, input.points, review);
   const title = input.title.trim() || "Untitled";
   const showScore = mode === "full" && review.score.trim() !== "";
-  const drafts = unreviewedDrafts(review, buckets);
+  const drafts = unreviewedDrafts(review, buckets, input.points);
 
   const toc = buckets.map((b, i) => `<li><a href="#s${two(i + 1)}">${two(i + 1)}. ${esc(bucketLabel(b))}</a></li>`);
   toc.push(`<li><a href="#verdict">${two(buckets.length + 1)}. Final word</a></li>`);
