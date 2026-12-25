@@ -14,8 +14,16 @@ export function repoSite(r: Repo): string {
 }
 export const uploadPage = (r: Repo) => `https://github.com/${r.owner}/${r.name}/upload/main`;
 
-/** GitHub's upload page takes 25 MB a file, and git 100 MB. Both with a little room to spare. */
-export const DRAG_LIMIT = 24.5e6, GIT_LIMIT = 95e6;
+/** GitHub's upload page takes 25 MB a file. A little room to spare. */
+export const DRAG_LIMIT = 24.5e6;
+
+const KINDS: Record<string, string> = { "video/mp4": "mp4", "video/webm": "webm", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "font/woff2": "woff2" };
+/** The name comes from what is in the file, so a clip that didn't change keeps its name and is stored once. */
+export async function mediaName(kind: "clip" | "picture" | "font", b: Blob): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", await b.arrayBuffer()));
+  return `${kind}-${[...h.slice(0, 8)].map((x) => x.toString(16).padStart(2, "0")).join("")}.${KINDS[b.type.split(";")[0]] ?? "bin"}`;
+}
+const OURS = /^(?:clip|picture|font)-[0-9a-f]{16}\.[a-z0-9]+$/;
 
 /** The largest size each clip may have so that all of them fit in `budget`. Small clips stay as they are. */
 export function clipLimit(sizes: readonly number[], budget: number): number {
@@ -43,10 +51,11 @@ export function problemOf(text: string): UploadProblem {
 }
 
 /**
- * Add or replace one file on the repository's main branch. Works in a small private copy that never
- * downloads the other reviews. Every other file on the branch is left as it is.
+ * Put a review on the repository's main branch: its page, and its clips and pictures in a folder beside it.
+ * Works in a small private copy that never downloads the other reviews, and sends only the files GitHub
+ * doesn't have. Clips the page no longer uses are taken out of its folder. Nothing else is touched.
  */
-export async function gitUpload(o: { run: RunGit; write: () => Promise<void>; dir: string; url: string; owner: string; file: string; message: string }): Promise<void> {
+export async function gitUpload(o: { run: RunGit; write: () => Promise<void>; dir: string; url: string; owner: string; files: readonly string[]; folder: string; was?: readonly string[]; message: string }): Promise<void> {
   const git = async (args: string[], okToFail = false) => {
     let r;
     try { r = await o.run(["-C", o.dir, "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "commit.gpgsign=false", ...args]); }
@@ -61,8 +70,14 @@ export async function gitUpload(o: { run: RunGit; write: () => Promise<void>; di
     await git(["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", "main"]);
     await git(["update-ref", "--no-deref", "HEAD", "FETCH_HEAD"]);
     await git(["read-tree", "HEAD"]);
-    await git(["add", "-f", "--", o.file]);
-    if ((await git(["diff", "--cached", "--quiet", "HEAD", "--", o.file], true)).code === 0) return; // already there
+    // Everything this app put there for this review, also under the addresses it had before.
+    const homes = [o.folder, ...(o.was ?? [])];
+    const there = (await git(["ls-files", "--", ...homes.flatMap((h) => [`${h}/`, `${h}.html`])])).stdout.split("\n").map((f) => f.trim()).filter(Boolean);
+    const old = there.filter((f) => !o.files.includes(f) && homes.some((h) => f === `${h}.html` || (f.startsWith(`${h}/`) && OURS.test(f.slice(h.length + 1)))));
+    // Windows allows only so long a command.
+    for (let i = 0; i < old.length; i += 100) await git(["update-index", "--force-remove", "--", ...old.slice(i, i + 100)]);
+    for (let i = 0; i < o.files.length; i += 100) await git(["add", "-f", "--", ...o.files.slice(i, i + 100)]);
+    if ((await git(["diff", "--cached", "--quiet", "HEAD"], true)).code === 0) return; // already there
     // GitHub's no-reply address, so the person's own email doesn't end up in a public repository.
     await git(["-c", `user.name=${o.owner}`, "-c", `user.email=${o.owner}@users.noreply.github.com`, "commit", "-q", "--no-verify", "-m", o.message]);
     const p = await git(["push", "-q", "--no-verify", "origin", "HEAD:refs/heads/main"], true);

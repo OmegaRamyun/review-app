@@ -48,12 +48,13 @@ npm test               # type-check + unit tests
 npm run build          # dist/ — static site + PWA
 npm run build:artifact # dist-artifact/aggy-exegesis.html — Claude Artifact
                        # VITE_REVIEWS_REPO=owner/name in front fills in the upload repository
+                       # VITE_MOVE_REVIEW=old-address:new-address moves one review to a new page address
 ```
 
 Pushing to `main` tests, builds and publishes `dist/` to the `gh-pages` branch (`.github/workflows/pages.yml`), which GitHub Pages serves. If the site doesn't appear, set **Settings → Pages → Deploy from a branch → `gh-pages` / root** once.
 
 Design: colours, type and shapes are in `src/tokens.css`; the rules are at the top of `DESIGN.md`.
 
-Layout: pure, tested logic in `src/points.ts` (buckets), `src/review.ts` (draft guardrails + review page), `src/exegesis.ts` (the AI prompt/parse), `src/providers.ts` (provider tables + response parsers + track roles), `src/library.ts` (sessions + queue), `src/publish.ts` (site index, slugs, itch comment), `src/clip.ts` (Compression Protocol presets), `src/transcript.ts`, `src/zip.ts`. Browser glue in `src/main.ts`, `src/media.ts` (Mediabunny), `src/store.ts` (IndexedDB), `src/local-whisper.ts` + `src/whisper.worker.ts` (transformers.js).
+Layout: pure, tested logic in `src/points.ts` (buckets), `src/review.ts` (draft guardrails + review page), `src/exegesis.ts` (the AI prompt/parse), `src/providers.ts` (provider tables + response parsers + track roles), `src/library.ts` (sessions + queue), `src/publish.ts` (site index, slugs, itch comment), `src/clip.ts` (Compression Protocol presets), `src/transcript.ts`, `src/signoff.ts` (the faces and marks), `src/zip.ts`. Browser glue in `src/main.ts`, `src/media.ts` (Mediabunny), `src/store.ts` (IndexedDB), `src/local-whisper.ts` + `src/whisper.worker.ts` (transformers.js).
 
 History: this started as a Tauri desktop app ("Review App", see `DESIGN.md` / `NOTES.md`) and was merged with a single-file Claude Artifact prototype. The Tauri shell lives in git history.

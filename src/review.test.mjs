@@ -86,7 +86,7 @@ test("page: escaped, plain headings, unchecked text marked, no score in rapid mo
   assert.match(full, /<h2>Controls<\/h2>/);
   assert.match(full, /Hook: &lt;grapple&gt; &amp; dash/);
   assert.doesNotMatch(full, /<grapple>/);
-  assert.match(full, /<div class="text unchecked"><h2>Controls<\/h2>\n<p>Para one\.<\/p>\n<p>Para &lt;two&gt;\.<\/p><\/div>/);
+  assert.match(full, /<h2>Controls<\/h2>\n<div class="text unchecked"><p>Para one\.<\/p>\n<p>Para &lt;two&gt;\.<\/p><\/div>/);
   assert.match(full, /src="shots\/shot-p0001-1\.jpg"/);
   assert.match(full, /<p class="score" aria-label="Score: 7\/10">7<small>\/10<\/small>/);
   assert.match(full, /8 November 2026/);
@@ -136,10 +136,10 @@ test("saved clips play in the section that talks about them", () => {
   assert.deepEqual(R.placeClips(clips, ["overview", "controls", "bad"], pts.points, review), ["bad", "controls", null]);
   // The reviewer's own choice wins, also for a section that holds nothing else.
   assert.deepEqual(R.placeClips([{ ...clips[0], bucket: "overview" }, { ...clips[1], bucket: "" }], ["overview", "controls"], pts.points, review), ["overview", null]);
-  assert.match(R.renderPage({ title: "T", mode: "full", review, points: [], shotUrl: () => null, clips: [{ ...clips[0], bucket: "audio" }], date: "" }), /<section id="audio">\n<div class="solo"><div class="text"><h2>Sound<\/h2>\n<\/div><figure class="lead"/);
+  assert.match(R.renderPage({ title: "T", mode: "full", review, points: [], shotUrl: () => null, clips: [{ ...clips[0], bucket: "audio" }], date: "" }), /<section id="audio">\n<h2>Sound<\/h2>\n<figure class="wide"/);
   const html = R.renderPage({ title: "T", mode: "full", review, points: pts.points, shotUrl: () => null, clips, date: "" });
   const sec = (id) => html.match(new RegExp(`<section id="${id}"[\\s\\S]*?</section>`))[0];
-  assert.match(sec("controls"), /<figure class="lead" id="clip-1"><video controls [^>]*src="clips\/95\.mp4"/);
+  assert.match(sec("controls"), /<figure[^>]* id="clip-1"><video controls [^>]*src="clips\/95\.mp4"/);
   assert.match(sec("bad"), /src="clips\/600\.mp4"[\s\S]*<figcaption>The &lt;end&gt;<\/figcaption>/);
   assert.match(sec("clips"), /<h2>More clips<\/h2>[\s\S]*src="clips\/2000\.mp4"/);
   // Times go: readers have no recording. One that a clip elsewhere shows becomes a link.
@@ -176,8 +176,38 @@ test("lists, scores, and one figure per moment", () => {
   assert.match(html, /7<small>\/10<\/small>/); assert.match(html, /<ul><li>&lt;b&gt;Hook/);
   assert.doesNotMatch(html, /hook\.jpg/, "the clip takes the picture's place");
   assert.match(html, /<\/video><figcaption>The hook<q>I love this hook<\/q><\/figcaption>/, "a clip has the same words a picture has");
-  assert.match(html, /<div class="gallery"><figure><img src="desk\.jpg"[^>]*><figcaption>The desk<q>Nice desk<\/q>/);
+  assert.match(html, /<figure[^>]*><img src="desk\.jpg"[^>]*><figcaption>The desk<q>Nice desk<\/q>/);
   assert.match(html, /<summary>1 moment from/);
   assert.match(page("85"), /score" aria-label="Score: 85">85<\/p>/); assert.match(page("4/5"), /4<small>\/5</); assert.match(page("Worth it on sale"), /score words">Worth it on sale</);
   assert.doesNotMatch(page(""), /class="score/);
+});
+
+test("the header picture, and the moment it came from", () => {
+  const pts = emptyPoints(), add = (bucket, text, shot) => newPoint(pts, { bucket, time: 1, text, quote: "", screenshot: shot, shot_time: null });
+  const a = add("visuals", "Title screen", "a.jpg"); add("visuals", "The desk", "b.jpg");
+  const review = R.parseReview(JSON.stringify({ ...R.emptyReview(), cover: "cover.jpg", cover_from: a.id, was: ["old-one", "../bad", "Bad One"], signoff: { graphics: 3.5, fun: 9, sound: "2.2", challenge: "expert" } }));
+  assert.deepEqual(review.was, ["old-one"]); assert.deepEqual(review.signoff, { graphics: 3.5, sound: 2, challenge: "expert" });
+  const page = (o = {}) => R.renderPage({ title: "T", mode: "full", review: { ...review, ...o }, points: pts.points, shotUrl: (n) => n, date: "", slug: "new-one" });
+  const html = page();
+  assert.match(html, /<figure class="cover"><img src="cover\.jpg" alt="T"><figcaption>Title screen/);
+  assert.ok(html.indexOf("cover.jpg") < html.indexOf("b.jpg")); assert.doesNotMatch(html, /"a\.jpg"/); assert.equal(html.split("Title screen").length, 2, "shown once");
+  assert.match(html, /<meta name="aggy:was" content="old-one">/);
+  assert.match(page({ cover: undefined, cover_from: undefined }), /"a\.jpg"/);
+  assert.match(html, /Graphics<svg[\s\S]*?3\.5<\/b>/); assert.match(html, /EXP\./); assert.doesNotMatch(html, /<li>Fun/);
+  assert.doesNotMatch(page({ signoff: undefined }), /id="signoff"/);
+});
+
+test("no picture or clip is lost, however many a section has", () => {
+  for (const [n, clips, len] of [[1, 0, 400], [2, 1, 400], [4, 2, 900], [7, 0, 10], [9, 3, 900]]) for (const ids of [["visuals"], ["good", "bad", "ugly"], ["overview", "good", "verdict"]]) {
+    const pts = emptyPoints(), review = R.emptyReview(), films = [];
+    for (const b of ids) {
+      review.sections[b] = { prose: `${"lorem ".repeat(len / 5)}\n\n${"ipsum ".repeat(len / 5)}`, draft: false };
+      for (let i = 0; i < n; i++) newPoint(pts, { bucket: b, time: i, text: `${b} ${i}`, quote: "", screenshot: `${b}-${i}.jpg`, shot_time: null });
+      for (let i = 0; i < clips; i++) films.push({ start: 1000 + i * 20, end: 1010 + i * 20, title: "", src: `${b}-${i}.mp4`, poster: null, width: 16, height: 9, bucket: b });
+    }
+    const html = R.renderPage({ title: "T", mode: "full", review, points: pts.points, shotUrl: (x) => x, clips: films, date: "" });
+    for (const b of ids) { for (let i = 0; i < n; i++) assert.equal(html.split(`"${b}-${i}.jpg"`).length, 2, `${b}-${i}.jpg`); for (let i = 0; i < clips; i++) assert.equal(html.split(`"${b}-${i}.mp4"`).length, 2); }
+    assert.equal((html.match(/lorem/g) ?? []).length, ids.length * len / 5); assert.equal((html.match(/ipsum/g) ?? []).length, ids.length * len / 5);
+    assert.equal(html.split("<section").length, html.split("</section>").length); assert.equal(html.split("<div").length, html.split("</div>").length);
+  }
 });

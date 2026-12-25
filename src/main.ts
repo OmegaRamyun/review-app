@@ -7,8 +7,8 @@
 import "./style.css";
 import { applyAiPoints, BUCKET_GROUPS, RAPID_BUCKETS, bucketLabel, bucketsFor, deletePoint, emptyPoints, filterPoints, newPoint, parsePoints, shotName, updatePoint, type Mode, type Point, type PointsFile } from "./points";
 import { applyDraft, emptyReview, fmtStamp, parseReview, renderPage, placeClips, sectionBuckets, unreviewedDrafts, type PageClip, type ReviewFile } from "./review";
-import { chooseSlug, hookLine, itchComment, normalizeSiteBase, renderIndex, reviewUrl, upsertEntry } from "./publish";
-import { clipLimit, DRAG_LIMIT, GIT_LIMIT, gitUpload, parseRepo, problemOf, repoSite, uploadPage, type Repo } from "./upload";
+import { slugify, chooseSlug, hookLine, itchComment, normalizeSiteBase, renderIndex, reviewUrl, upsertEntry } from "./publish";
+import { clipLimit, DRAG_LIMIT, gitUpload, mediaName, parseRepo, problemOf, repoSite, uploadPage, type Repo } from "./upload";
 import { enqueue, isMediaFile, newSessionId, nextInQueue, parseQueue, searchRows, toRows, type LibraryRow, type Status } from "./library";
 import { clipFileName, fmtBytes, gradientFrom, lengthWarnings, planClip, FALLBACK_GRADIENT, SOCIALS_MAX_LEN, type BgMode } from "./clip";
 import { chunkRanges } from "./transcript";
@@ -21,6 +21,7 @@ import literata from "./fonts/literata.woff2?url";
 import { cutClip, encodeClip, extractAudio, grabFrame, pageCopy, probe, remuxToMp4, sampleColors, type Cancel, type PageCopy, type TrackMeta } from "./media";
 import { zip, type ZipEntry } from "./zip";
 import { idb, persistStorage } from "./store";
+import { CHALLENGES, challengeTile, face, MARKS, mood, parseSignoff, signoffText } from "./signoff";
 import { recordings } from "./files";
 import { clipAround, linkClips, momentPrompt, parseMoment, quoteAt } from "./moments";
 
@@ -950,6 +951,9 @@ async function openSession(id: string, file?: File | null) {
     setNotice("Pick the recording to play it and cut clips. Everything else works without it.", `Pick ${S.name || "the recording"}`, () => { S.pendingOpen = S.sid; $("fileIn").click(); });
   }
   if (seq !== openSeq) return;
+  coverOpen = false;
+  const [bad, good] = String(import.meta.env.VITE_MOVE_REVIEW || "").split(":"); // this copy's owner asked for the new address
+  if (good && S.rv.slug === bad && !sessionsCache.some((r) => r.id !== id && r.review?.slug === good)) moveSlug(good);
   link();
   S.loaded = true;
   await persistNow();
@@ -1103,7 +1107,8 @@ async function keepForPage(sid: string, c: Pick<ClipItem, "id" | "start" | "end"
 }
 /** Clips and pictures that were deleted from this review. */
 async function pruneMedia(sid: string, clips: readonly ClipItem[], points: readonly Point[]) {
-  const live = new Set([...clips.map((c) => clipKey(sid, c.id)), ...points.map((p) => `${sid}/${p.screenshot}`)]);
+  const live = new Set([...clips.map((c) => clipKey(sid, c.id)), ...points.map((p) => `${sid}/${p.screenshot}`), `${sid}/${S.sid === sid ? S.rv.cover : ""}`]);
+  if (S.sid !== sid) return;
   for (const k of await idb.keys("shots")) if ((k.startsWith(`${sid}/clip-`) || k.startsWith(`${sid}/shot-`)) && !live.has(k)) await idb.del("shots", k);
 }
 /** Give every clip in the page a moment, so it has a note, a quote and a section like any other. */
@@ -2170,6 +2175,8 @@ function renderReview() {
   document.querySelectorAll<HTMLElement>("#modeSeg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === S.mode)));
   $("scoreField").hidden = S.mode === "rapid";
   $("headCheck").hidden = !S.rv.ai_head;
+  $("signCard").hidden = !Object.keys(S.rv.sections).length && !S.points.points.length;
+  renderCover(); renderSignoff(); renderSlug();
   const list = $("secList"), active = document.activeElement;
   const buckets = [...reviewBuckets(), ...[...opened].filter((b) => !reviewBuckets().includes(b))];
   renderAddSec(buckets);
@@ -2198,6 +2205,91 @@ function renderReview() {
   growAll();
   typing?.focus();
 }
+/* ---- the picture at the top of the page ---- */
+let coverOpen = false;
+async function setCover(b: Blob, from = "") {
+  const sid = S.sid!, name = `shot-cover-${Date.now()}.jpg`, old = S.rv.cover;
+  if (!(await idb.put("shots", `${sid}/${name}`, b))) { toast("The browser wouldn't store that picture.", "error"); return; }
+  if (S.sid !== sid) return;
+  S.rv.cover = name; if (from) S.rv.cover_from = from; else delete S.rv.cover_from;
+  coverOpen = false; changed("review");
+  if (old) { revokeShot(sid, old); await idb.del("shots", `${sid}/${old}`); }
+}
+function renderCover() {
+  const box = $("coverBox"), has = S.rv.cover, pics = S.points.points.filter((p) => p.screenshot).sort((a, b) => a.time - b.time);
+  const btn = (text: string, fn: () => void, cls = "") => el("button", { class: `btn sm ${cls}`, type: "button", text, onclick: fn });
+  box.textContent = "";
+  if (has) { const img = el("img", { class: "coverpic", alt: "Picture at the top of the page" }) as HTMLImageElement; box.append(img); void shotUrl(has).then((u) => { if (u) img.src = u; }); }
+  if (!coverOpen) {
+    box.append(el("div", { class: "row" }, btn(has ? "Change the header picture" : "Add a header picture", () => { coverOpen = true; renderCover(); }),
+      has ? btn("Remove", () => { const was = { cover: S.rv.cover, cover_from: S.rv.cover_from }; delete S.rv.cover; delete S.rv.cover_from; changed("review"); undoToast("Header picture removed.", () => { Object.assign(S.rv, was); changed("review"); }); }) : el("span", { class: "muted small", text: "The title screen works well." })));
+    return;
+  }
+  box.append(el("div", { class: "row" },
+    canGrab() ? btn("Use the frame in the player", () => void (async () => { try { await setCover((await grabFrame(video, S.file!, video.currentTime)).blob); } catch (e) { toast("Couldn't take that picture: " + errText(e), "error"); } })(), "tonal") : null,
+    btn("Choose a picture file", () => $("coverIn").click()), btn("Cancel", () => { coverOpen = false; renderCover(); })));
+  if (pics.length) box.append(el("div", { class: "coverpick" }, pics.map((p) => {
+    const img = el("img", { alt: "" }) as HTMLImageElement; void shotUrl(p.screenshot!).then((u) => { if (u) img.src = u; });
+    return el("button", { type: "button", "aria-label": `Use the picture at ${fmt(p.time)}${p.text ? `: ${p.text}` : ""}`, onclick: () => void idb.get<Blob>("shots", `${S.sid}/${p.screenshot}`).then((b) => { if (b) void setCover(b, p.id); }) }, img);
+  })));
+}
+$("coverIn").addEventListener("change", async (e) => {
+  const input = e.target as HTMLInputElement, f = input.files?.[0]; input.value = ""; if (!f) return;
+  try {
+    // Straight from a camera or an art folder it can be huge. 1920 wide is plenty for the page.
+    const bmp = await createImageBitmap(f), k = Math.min(1, 1920 / bmp.width), cv = document.createElement("canvas");
+    cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+    cv.getContext("2d")!.drawImage(bmp, 0, 0, cv.width, cv.height); bmp.close();
+    const b = await new Promise<Blob | null>((r) => cv.toBlob(r, "image/jpeg", 0.9)); if (!b) throw new Error("it couldn't be saved");
+    await setCover(b);
+  } catch { toast("That file isn't a picture this browser can read.", "error"); }
+});
+
+/* ---- the signoff: a face for each mark ---- */
+function drawMark(id: string) {
+  const s = S.rv.signoff ?? {}, box = document.querySelector<HTMLElement>(`.mark[data-m="${id}"]`); if (!box) return;
+  if (id === "challenge") { const c = CHALLENGES.find(([k]) => k === s.challenge); box.classList.toggle("off", !c); box.querySelector(".tile")!.innerHTML = challengeTile(c?.[1] ?? "INT."); return; }
+  const n = s[id as "fun"]; box.classList.toggle("off", !n);
+  box.querySelector(".tile")!.innerHTML = face(n ? mood(n) : 3); box.querySelector("output")!.textContent = n ? n.toFixed(1) : "Not marked";
+}
+function renderSignoff() {
+  const list = $("marks"); if (list.contains(document.activeElement)) return;
+  const s = S.rv.signoff ?? {};
+  list.replaceChildren(...MARKS.map(([id, label]) => el("div", { class: "mark", "data-m": id }, el("label", { for: "mk-" + id, text: label }), el("div", { class: "tile" }), el("output", { for: "mk-" + id }),
+    el("input", { type: "range", id: "mk-" + id, min: 0, max: 5, step: 0.5, value: s[id] ?? 0 }))),
+    el("div", { class: "mark", "data-m": "challenge" }, el("label", { for: "mk-challenge", text: "Challenge" }), el("div", { class: "tile" }),
+      el("select", { id: "mk-challenge" }, el("option", { value: "", text: "Not marked" }), CHALLENGES.map(([v, , t]) => el("option", { value: v, text: t, selected: s.challenge === v })))));
+  for (const id of [...MARKS.map(([k]) => k), "challenge"]) drawMark(id);
+}
+$("marks").addEventListener("input", (e) => {
+  const t = e.target as HTMLInputElement, id = t.id.slice(3);
+  S.rv.signoff = parseSignoff({ ...S.rv.signoff, [id]: t.value }); if (!Object.keys(S.rv.signoff).length) delete S.rv.signoff;
+  drawMark(id); schedulePersist();
+});
+
+/* ---- the page's address ---- */
+function renderSlug() {
+  const repo = parseRepo(S.settings.repo), base = repo ? repoSite(repo) : normalizeSiteBase(S.settings.site), f = $in("pageSlug");
+  $("slugRow").hidden = !base; $("slugBase").textContent = base.replace("https://", "") + "/";
+  if (document.activeElement !== f) f.value = S.rv.slug || slugify(S.title);
+}
+/** Give the review a new address. The old one keeps working: it sends people to the new one. */
+function moveSlug(next: string) {
+  const old = S.rv.slug, link = (t: string) => t.replaceAll(`/${old}/`, `/${next}/`);
+  if (next === old) return;
+  if (old && (S.rv.publish_state !== "draft" || S.rv.url)) S.rv.was = [...new Set([...(S.rv.was ?? []), old])];
+  if (S.rv.was) { S.rv.was = S.rv.was.filter((x) => x !== next); if (!S.rv.was.length) delete S.rv.was; }
+  if (old) { S.rv.url = ""; S.rv.itch_comment = link(S.rv.itch_comment); }
+  S.rv.slug = next;
+}
+$("pageSlug").addEventListener("change", () => {
+  const f = $in("pageSlug"), next = f.value.trim() ? slugify(f.value) : "";
+  if (!next) { renderSlug(); return; }
+  if (sessionsCache.some((r) => r.id !== S.sid && r.review?.slug === next)) { toast("Another review has that address.", "error"); f.value = S.rv.slug || slugify(S.title); return; }
+  const moved = !!S.rv.slug && S.rv.publish_state !== "draft" && next !== S.rv.slug;
+  moveSlug(next); f.value = next; $("upInfo").hidden = true; changed("review");
+  if (moved) toast("Address changed. Upload the review to move it. The old link will still work.", "ok");
+});
 function renderAddSec(shown: readonly string[]) {
   const sel = $sel("addSec"), rest = bucketsFor(S.mode).filter((b) => !shown.includes(b.id));
   sel.textContent = ""; sel.hidden = !rest.length || (!shown.length && !S.segments.length);
@@ -2321,9 +2413,11 @@ async function withClips(btn: string, fn: () => Promise<number>) {
   } catch (e) { toast("Couldn't make the page: " + errText(e), "error"); }
   finally { clearTimeout(slow); b.textContent = was; exporting = false; }
 }
+/** Every picture of a review: its moments' and the one at the top. */
+const shotNames = (rec: SessionRecord) => [rec.review?.cover, ...(rec.points?.points || []).map((p) => p.screenshot)].filter((n): n is string => !!n);
 async function shotsDataUrls(rec: SessionRecord) {
   const map = new Map<string, string>();
-  for (const p of rec.points?.points || []) if (p.screenshot) { const b = await idb.get<Blob>("shots", `${rec.id}/${p.screenshot}`); if (b) map.set(p.screenshot, await blobToDataUrl(b)); }
+  for (const n of shotNames(rec)) { const b = await idb.get<Blob>("shots", `${rec.id}/${n}`); if (b) map.set(n, await blobToDataUrl(b)); }
   return map;
 }
 /** A session's review as Markdown (sections in page order, field notes under each). */
@@ -2336,7 +2430,7 @@ function mdFor(rec: SessionRecord, shotPath: ((name: string) => string | null) |
     notes: pts.filter((p) => p.bucket === b).sort((x, y) => x.time - y.time).map((p) => ({ time: p.time, text: p.text, quote: p.quote, shot: p.screenshot, game: quoteIsGame(p, rec.segments || []) })),
   }));
   const kicker = `${mode === "rapid" ? "Demo-day quick take" : "Full review"}${rec.event ? ` · ${rec.event}` : ""} · ${String(rec.date || "").slice(0, 10)}`;
-  return reviewMarkdown(rec.title, review.verdict, review.who_for, mode === "full" ? review.score : "", secs, { kicker, shotPath: shotPath ?? undefined });
+  return reviewMarkdown(rec.title, review.verdict, review.who_for, mode === "full" ? review.score : "", secs, { kicker, shotPath: shotPath ?? undefined, cover: review.cover, marks: signoffText(review.signoff ?? {}) });
 }
 async function markExported() {
   await ensureSlug();
@@ -2383,9 +2477,9 @@ $("dlZip").addEventListener("click", () => {
       if (rec.id === S.sid) missing = got.missing;
       files.push({ name: `${sl}/index.html`, data: pageFor(rec, (n) => `shots/${n}`, got.clips, font) });
       files.push({ name: `${sl}/review.md`, data: mdFor(rec, (n) => `shots/${n}`) });
-      for (const p of rec.points?.points || []) if (p.screenshot) {
-        const b = await idb.get<Blob>("shots", `${rec.id}/${p.screenshot}`);
-        if (b) files.push({ name: `${sl}/shots/${p.screenshot}`, data: new Uint8Array(await b.arrayBuffer()) });
+      for (const n of shotNames(rec)) {
+        const b = await idb.get<Blob>("shots", `${rec.id}/${n}`);
+        if (b) files.push({ name: `${sl}/shots/${n}`, data: new Uint8Array(await b.arrayBuffer()) });
       }
       entries = upsertEntry(entries, { slug: sl, session_id: rec.id, title: rec.title || "Untitled", date: rec.date || "", mode: rec.mode === "rapid" ? "rapid" : "full" });
     }
@@ -2411,6 +2505,18 @@ $("cpMd").addEventListener("click", () => {
 /** The review whose upload result is on screen. */
 let upFor: string | null = null;
 /** The page as one file of at most `limit` bytes. Clips get smaller only when they have to. */
+/** The page with its clips and pictures as files of their own, for uploading with Git. */
+async function pageFiles() {
+  const rec = record(), slug = S.rv.slug, files = new Map<string, Blob>(), shots = new Map<string, string>();
+  const put = async (kind: "clip" | "picture" | "font", b: Blob) => { const path = `${slug}/${await mediaName(kind, b)}`; files.set(path, b); return path; };
+  const { clips, missing } = await pageClips(rec, (b, name) => put(name.endsWith(".jpg") ? "picture" : "clip", b));
+  for (const n of shotNames(rec)) { const b = await idb.get<Blob>("shots", `${rec.id}/${n}`); if (b) shots.set(n, await put("picture", b)); }
+  const face = await pageFont(), font = face && await put("font", new Blob([Uint8Array.from(atob(face.slice(face.indexOf(",") + 1)), (c) => c.charCodeAt(0))], { type: "font/woff2" }));
+  const html = pageFor(rec, (n) => shots.get(n) || null, clips, font);
+  for (const path of files.keys()) if (!html.includes(`"${path}"`)) files.delete(path); // a picture whose moment shows a clip
+  files.set(`${slug}.html`, new Blob([html], { type: "text/html" }));
+  return { files, missing };
+}
 async function pageWithin(limit: number) {
   const rec = record(), shots = await shotsDataUrls(rec), font = await pageFont();
   const make = async (max?: number) => { const got = await pageClips(rec, blobToDataUrl, max); return { ...got, html: pageFor(rec, (n) => shots.get(n) || null, got.clips, font) }; };
@@ -2428,7 +2534,7 @@ function runGit(args: string[]) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     let stdout = "", stderr = "";
     const p = P.desktop!.childProcess!.spawn("git", args, {});
-    const t = setTimeout(() => { try { p.kill(); } catch {} reject(new Error("it timed out")); }, 300_000);
+    const t = setTimeout(() => { try { p.kill(); } catch {} reject(new Error("it timed out")); }, 1_200_000);
     p.stdout.on("data", (c) => (stdout += String(c)));
     p.stderr.on("data", (c) => (stderr += String(c)));
     p.on("error", (e) => { clearTimeout(t); reject(e); });
@@ -2461,12 +2567,15 @@ $("upPages").addEventListener("click", () => {
     const file = `${S.rv.slug}.html`, sid = S.sid;
     let reason = needsAllow() ? "One-press uploading needs file access. Turn it on with the button at the top." : "";
     if (canGit()) {
-      const { html, missing } = await pageWithin(GIT_LIMIT);
+      const { files, missing } = await pageFiles();
       $btn("upPages").textContent = "Uploading…";
       const dir = `${P.home}/.aggy-exegesis/upload/${repo.owner}-${repo.name}`;
       try {
-        await gitUpload({ run: runGit, dir, url: `https://github.com/${repo.owner}/${repo.name}.git`, owner: repo.owner, file, message: `Add the ${S.title.trim() || "Untitled"} review`,
-          write: async () => { await P.desktop!.fs!.mkdir(dir, { recursive: true }); await P.desktop!.fs!.writeFile(`${dir}/${file}`, html); } });
+        await gitUpload({ run: runGit, dir, url: `https://github.com/${repo.owner}/${repo.name}.git`, owner: repo.owner, files: [...files.keys()], folder: S.rv.slug, was: S.rv.was, message: `Add the ${S.title.trim() || "Untitled"} review`,
+          write: async () => { 
+            await P.desktop!.fs!.mkdir(`${dir}/${S.rv.slug}`, { recursive: true });
+            for (const [path, b] of files) await P.desktop!.fs!.writeFile(`${dir}/${path}`, new Uint8Array(await b.arrayBuffer()));
+          } });
         if (S.sid === sid) {
           S.rv.publish_state = "published"; S.rv.url = reviewUrl(repoSite(repo), S.rv.slug);
           await persistNow(); renderLibrary(); showUpload(repo, true);
@@ -2697,7 +2806,7 @@ $("libExport").addEventListener("click", async () => {
   if (!S.sid) return toast("Open a review first.", "error");
   await persistNow();
   const shots: Record<string, string> = {};
-  for (const p of S.points.points) if (p.screenshot) { const b = await idb.get<Blob>("shots", `${S.sid}/${p.screenshot}`); if (b) shots[p.screenshot] = await blobToDataUrl(b); }
+  for (const n of shotNames(record())) { const b = await idb.get<Blob>("shots", `${S.sid}/${n}`); if (b) shots[n] = await blobToDataUrl(b); }
   const data = JSON.stringify({ format: "aggy-exegesis-project", version: 1, session: record(), shots });
   await saveOut(`${safeName(S.title || S.base)}.aggy.json`, data, "application/json");
 });

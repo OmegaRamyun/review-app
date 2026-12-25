@@ -203,6 +203,7 @@
       <div id="pR" class="panel" role="tabpanel" aria-labelledby="tabR" hidden>
         <div class="scroller rv">
           <div id="headCard" class="rvhead">
+            <div id="coverBox" class="coverbox"></div><input id="coverIn" type="file" accept="image/*" hidden>
             <label class="sr" for="gameTitle">Game title</label><input id="gameTitle" class="doc-title" type="text" autocomplete="off" placeholder="Game title">
             <label class="sr" for="verdict">Your one-line verdict</label><input id="verdict" class="doc-lede" type="text" autocomplete="off" placeholder="Your verdict in one line">
             <div class="rvmeta">
@@ -225,8 +226,14 @@
           </div>
           <div id="secList"></div>
           <label class="sr" for="addSec">Add a section</label><select id="addSec"></select>
+          <div id="signCard" hidden>
+            <h3>Sign off</h3>
+            <p class="muted small">Slide to give a mark out of 5. The faces go at the end of the page. Anything you don't mark is left out.</p>
+            <div id="marks"></div>
+          </div>
           <div id="exportCard">
             <h3>Share it</h3>
+            <div class="field" id="slugRow" hidden><label for="pageSlug">Page address</label><div class="slugrow"><span id="slugBase" class="muted small"></span><input id="pageSlug" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
             <p id="exportClips" class="muted small"></p>
             <div class="row" style="margin-top:6px">
               <button id="pvBtn" class="btn" type="button">Preview</button>

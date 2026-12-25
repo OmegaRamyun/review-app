@@ -1,6 +1,7 @@
 // Pure Assemble logic: review model, AI-draft prompt + response parsing, and the
 // styled page renderer. No DOM, no Tauri, so `node --test` can exercise it
 // (see review.test.mjs). Persisted as `review.json` in the session folder.
+import { parseSignoff, signoffHtml, SIGNOFF_CSS, type Signoff } from "./signoff";
 import { bucketLabel, bucketsFor, FULL_BUCKETS, RAPID_BUCKETS, type Mode, type Point } from "./points";
 
 export interface SectionText {
@@ -25,6 +26,13 @@ export interface ReviewFile {
   url: string;
   /** Paste-ready Itch comment (user-editable; never posted by the app). */
   itch_comment: string;
+  /** The picture at the top of the page: a file kept beside the screenshots. */
+  cover?: string;
+  /** The moment that picture was taken from. Its own picture then isn't shown a second time. */
+  cover_from?: string;
+  signoff?: Signoff;
+  /** Addresses this review had before. They send people to the one it has now. */
+  was?: string[];
   /** The verdict line or "who it's for" came from the AI and is not checked yet. */
   ai_head?: boolean;
 }
@@ -46,13 +54,16 @@ export function parseReview(json: string | null): ReviewFile {
       if (v && typeof v === "object") sections[k] = { prose: str(v.prose), draft: v.draft === true, ...(v.edited === true ? { edited: true } : {}) };
     }
   }
-  const ps = raw.publish_state;
+  const ps = raw.publish_state, slugLike = (v: unknown) => /^[a-z0-9][a-z0-9-]{0,63}$/.test(str(v));
+  const signoff = parseSignoff(raw.signoff), was = (Array.isArray(raw.was) ? raw.was : []).filter(slugLike) as string[];
   return {
     version: 1, verdict: str(raw.verdict), who_for: str(raw.who_for), score: str(raw.score), sections,
     publish_state: ps === "exported" || ps === "published" ? ps : "draft",
     slug: /^[a-z0-9][a-z0-9-]{0,63}$/.test(str(raw.slug)) ? str(raw.slug) : "",
     url: /^https?:\/\//.test(str(raw.url)) ? str(raw.url) : "",
     itch_comment: str(raw.itch_comment), ...(raw.ai_head === true ? { ai_head: true } : {}),
+    ...(str(raw.cover) ? { cover: str(raw.cover), ...(str(raw.cover_from) ? { cover_from: str(raw.cover_from) } : {}) } : {}),
+    ...(Object.keys(signoff).length ? { signoff } : {}), ...(was.length ? { was } : {}),
   };
 }
 
@@ -212,7 +223,7 @@ const HEADINGS: Record<string, string> = {
 };
 export const pageHeading = (b: string) => HEADINGS[b] ?? bucketLabel(b).replace(/ \(rapid\)$/, "");
 
-const INTRO = ["overview", "rapid-overview"];
+const INTRO = ["overview", "rapid-overview"], SPREAD = ["good", "bad", "ugly"];
 const CLOCK = String.raw`(?:\d{1,2}:)?\d{1,2}:\d{2}`;
 /** `[16:09]`, `[1:05:42, 1:06:10]`, `[2:10-2:30]`, with the space before it. */
 const STAMPS = new RegExp(String.raw`[ \t]*\[(${CLOCK}(?:\s*[,;–-]\s*${CLOCK})*)\]`, "g");
@@ -245,69 +256,87 @@ export function longDate(iso: string): string {
 }
 
 export const PAGE_CSS = `
-:root{color-scheme:light dark;--page:74rem;--bg:#fff8f8;--ink:#22191b;--soft:#5b494e;--line:#e6d0d6;--accent:#a2195a;--top:#ffd9e3;--top-ink:#3e001d;--unchecked:#ffe1ea}
+:root{color-scheme:light dark;--page:60rem;--bg:#fff8f8;--ink:#22191b;--soft:#5b494e;--line:#e6d0d6;--accent:#a2195a;--top:#ffd9e3;--top-ink:#3e001d;--unchecked:#ffe1ea}
 @media (prefers-color-scheme:dark){:root{--bg:#191113;--ink:#f1dfe2;--soft:#d7c1c6;--line:#46353a;--accent:#ffb0cb;--top:#5f1134;--top-ink:#ffd9e3;--unchecked:#3f2430}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:1.125rem/1.65 Literata,Georgia,"Noto Serif",serif;overflow-wrap:break-word;-webkit-text-size-adjust:100%}
-header>div,main,footer{max-width:var(--page);margin:0 auto;padding-inline:clamp(1.25rem,4vw,2.5rem)}
+body{margin:0;overflow-x:clip;background:var(--bg);color:var(--ink);font:1.1875rem/1.7 Literata,Georgia,"Noto Serif",serif;overflow-wrap:break-word;-webkit-text-size-adjust:100%}
+header>div{max-width:74rem;margin:0 auto;padding:1.75rem clamp(1.25rem,4vw,2.5rem) clamp(2.5rem,5vw,4rem)}
 header{background:var(--top);color:var(--top-ink)}
-header>div{padding-block:clamp(2rem,6vw,4.5rem) clamp(1.75rem,4vw,3rem)}
-.title{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1rem clamp(1.5rem,6vw,5rem);align-items:end}
-h1{font-size:clamp(2.25rem,7vw,4.75rem);line-height:1.04;font-weight:650;letter-spacing:-.025em;margin:0;text-wrap:balance}
-.lede{font-size:clamp(1.25rem,2.4vw,1.625rem);line-height:1.4;margin:1rem 0 0;max-width:36rem;text-wrap:pretty}
-.score{margin:0;font-size:clamp(4rem,14vw,9rem);line-height:.8;font-weight:650;letter-spacing:-.05em;white-space:nowrap}
-.score small{margin-left:.12em;font-size:.28em;font-weight:500;letter-spacing:0;opacity:.8}
-.score.words{font-size:clamp(1.75rem,4vw,2.5rem);line-height:1.1;letter-spacing:-.02em;white-space:normal;max-width:12ch}
-dl{display:flex;flex-wrap:wrap;gap:.75rem 2.5rem;margin:1.75rem 0 0;font-size:1rem;line-height:1.45}
+.title{max-width:56rem;margin:clamp(1rem,4vw,2.5rem) auto 0;text-align:center}
+h1{font-size:clamp(2.5rem,8vw,5.5rem);line-height:1.02;font-weight:650;letter-spacing:-.03em;margin:0;text-wrap:balance}
+.lede{font-size:clamp(1.3125rem,2.6vw,1.75rem);line-height:1.35;font-style:italic;margin:1.25rem auto 0;max-width:36rem;text-wrap:balance}
+.score{margin:1.5rem 0 0;font-size:clamp(3.5rem,8vw,5.5rem);line-height:1;font-weight:650;letter-spacing:-.04em}
+.score small{margin-left:.1em;font-size:.36em;font-weight:500;letter-spacing:0;opacity:.8}
+.score.words{font-size:clamp(1.75rem,4vw,2.5rem);line-height:1.1;letter-spacing:-.02em}
+dl{display:flex;flex-wrap:wrap;justify-content:center;gap:.5rem 2.25rem;margin:1.5rem 0 0;font-size:1rem;line-height:1.45;text-align:center}
 dt{opacity:.85}dd{margin:0;font-weight:650}
-.toc{border-bottom:1px solid var(--line);margin-bottom:clamp(2rem,5vw,3.5rem)}
-.toc ul{display:flex;flex-wrap:wrap;gap:0 1.5rem;padding-block:.75rem}
-.toc a{display:block;padding:.4rem 0;font-size:1rem}
-main{padding-bottom:1rem}
-main>:first-child:not(.toc){margin-top:clamp(2rem,5vw,3.5rem)}
-section{scroll-margin-top:1.5rem}
-section+section{margin-top:clamp(3.5rem,8vw,6rem)}
-h2{font-size:clamp(1.75rem,3.6vw,2.5rem);line-height:1.15;font-weight:650;letter-spacing:-.02em;margin:0 0 1rem;text-wrap:balance}
-.text{max-width:40rem}
+.cover{margin:0;padding-inline:clamp(0rem,4vw,2.5rem);background:linear-gradient(var(--top) clamp(6rem,20vw,16rem),transparent 0)}
+.cover img{max-width:69rem;margin-inline:auto;max-height:none}
+.cover figcaption{max-width:69rem;margin-inline:auto}
+@media (max-width:40rem){.cover{padding:0}.cover img{border-radius:0}.cover figcaption{padding-inline:1.25rem}}
+main>*,footer{max-width:40rem;margin-inline:auto}
+main{padding:clamp(2.5rem,6vw,4.5rem) 1.25rem 1rem}
+footer{padding:4rem 1.25rem 3rem;font-size:1rem;color:var(--soft)}
+section{display:flow-root;scroll-margin-top:1.5rem}
+section+section,section+.spread,.spread+section{margin-top:clamp(2.75rem,5vw,3.75rem)}
+h2{font-size:clamp(1.625rem,3vw,2rem);line-height:1.2;font-weight:650;letter-spacing:-.02em;margin:0 0 .75rem;text-wrap:balance}
 .text>:last-child{margin-bottom:0}
-#overview .text,#rapid-overview .text{font-size:1.25rem;line-height:1.6}
 p{margin:0 0 1em}
+#overview .text,#rapid-overview .text{font-size:1.3125rem;line-height:1.6}
+#overview .text>p:first-of-type::first-letter,#rapid-overview .text>p:first-of-type::first-letter{float:left;font-size:4.300em;line-height:.8;font-weight:650;color:var(--accent);padding:.06em .1em 0 0}
+#verdict .text{font-size:1.3125rem;line-height:1.55}
 a{color:var(--accent);text-underline-offset:.15em}
+.toc{margin-top:2.5rem;margin-bottom:2.75rem;padding-block:1rem;border-block:1px solid var(--line);font-size:1rem;line-height:1.9;text-align:center}
+.toc a{white-space:nowrap;margin-inline:.45rem}
 ul{list-style:none;margin:0;padding:0}
 .text ul,.text ol{margin:0 0 1em;padding-left:1.25rem}.text ul{list-style:disc}
 .text li{margin-bottom:.5em;padding-left:.25rem}.text li::marker{color:var(--accent)}
-figure{margin:0;min-width:0;scroll-margin-top:1.5rem}
-.lead{margin-top:1.5rem}
-.gallery{display:grid;gap:2rem 1.5rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr));margin-top:2rem}
-video,img{display:block;width:100%;height:auto;max-height:80vh;border-radius:12px;object-fit:contain}
+figure{margin:1.75rem 0;min-width:0;scroll-margin-top:1.5rem}
+section>figure:last-child,.row:last-child{margin-bottom:0}
+video,img{display:block;width:100%;height:auto;max-height:80vh;border-radius:6px;object-fit:contain}
 video{background:#000}
-.zoom{display:block;width:100%;padding:0;border:0;background:none;border-radius:12px;cursor:zoom-in}
-figcaption{font-size:1rem;line-height:1.45;margin-top:.65rem;text-wrap:pretty}
+.zoom{display:block;width:100%;padding:0;border:0;background:none;border-radius:6px;cursor:zoom-in}
+figcaption{max-width:40rem;font-size:1rem;line-height:1.45;margin-top:.6rem;text-wrap:pretty}
 figcaption span{display:block;margin-top:.6rem}
-figcaption q,.moments q{display:block;font-size:.9375rem;font-style:italic;color:var(--soft);margin-top:.2rem}
+figcaption q,.moments q{display:block;font-size:.9375rem;font-style:italic;color:var(--soft);margin-top:.15rem}
+.pull{margin:2rem 0;font-size:clamp(1.5rem,3vw,1.875rem);line-height:1.3;font-style:italic;color:var(--accent);text-align:center;text-wrap:balance}
+.pull small{display:block;margin-top:.5rem;font-size:1rem;font-style:normal;color:var(--soft)}
+.row{display:grid;gap:1.5rem;margin:1.75rem 0}
+.row figure{margin:0}
 details{margin:1.5rem 0 0;font-size:1rem}
 summary{cursor:pointer;color:var(--accent);padding:.6rem 0;width:fit-content}
-summary:focus-visible,a:focus-visible,video:focus-visible,.zoom:focus-visible,dialog button:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:12px}
-.moments{max-width:40rem}
+summary:focus-visible,a:focus-visible,video:focus-visible,.zoom:focus-visible,dialog button:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:6px}
 .moments li{padding:.75rem 0;border-top:1px solid var(--line)}
 .unchecked{background:var(--unchecked);border-radius:12px;padding:.75rem 1rem;margin-inline:-1rem}
-footer{padding-block:4rem 3rem;font-size:1rem;color:var(--soft)}
 dialog{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:clamp(1rem,3vw,2.5rem);border:0;background:rgba(20,8,13,.96);color:#fff}
 dialog[open]{display:grid;grid-template-rows:minmax(0,1fr) auto auto;gap:1rem;justify-items:center}
 dialog img{width:auto;max-width:100%;max-height:100%;align-self:center}
 dialog p{margin:0;max-width:40rem;text-align:center;font-size:1rem}dialog q{display:block;font-style:italic;opacity:.85}
 dialog div{display:flex;gap:.75rem}
 dialog button{min-height:44px;padding:0 1.25rem;border:1px solid rgba(255,255,255,.4);border-radius:99px;background:none;color:inherit;font:inherit;font-size:1rem;cursor:pointer}
-@media (min-width:60rem){
-.duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:clamp(2rem,4vw,4rem);align-items:start}
-.duo .lead{margin-top:.4rem}
+@media (min-width:40.01rem){
+.side{float:right;width:46%;margin:.45rem 0 1rem 1.75rem}
+.side.left{float:left;margin:.45rem 1.75rem 1rem 0}
+.row{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (min-width:68rem){
+.wide,.row,main>.signoff{position:relative;left:50%;width:min(60rem,100vw - 5rem);max-width:none;transform:translateX(-50%)}
+main>.signoff{left:auto;transform:none;width:auto;max-width:60rem}
+.row.three,.row.four{grid-template-columns:repeat(3,minmax(0,1fr))}.row.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+.side{width:21rem;margin-right:-10rem}.side.left{margin-left:-10rem}
+.side figcaption{font-size:.9375rem}
+.spread{max-width:60rem;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 2.5rem}.spread.n3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.spread section+section{margin:0}.spread section{border-top:3px solid var(--accent);padding-top:.9rem}
+.spread .text{font-size:1.0625rem;line-height:1.6}
+.spread>.row{grid-column:1/-1;grid-row:2;left:0;width:auto;transform:none;margin-top:2.5rem}
 }
 @media (max-width:40rem){
-.gallery:has(figure+figure){display:flex;gap:1rem;overflow-x:auto;scroll-snap-type:x mandatory;margin-inline:-1.25rem;padding:0 1.25rem .75rem;scroll-padding-inline:1.25rem}
-.gallery:has(figure+figure) figure{flex:0 0 82%;scroll-snap-align:start}
-.title{grid-template-columns:1fr}.score{order:-1;font-size:4.5rem}
+.row:has(figure+figure){display:flex;gap:1rem;overflow-x:auto;scroll-snap-type:x mandatory;margin-inline:-1.25rem;padding:0 1.25rem .75rem;scroll-padding-inline:1.25rem}
+.row:has(figure+figure) figure{flex:0 0 82%;scroll-snap-align:start}
+.spread section+section,.spread>.row{margin-top:2.75rem}
+section:has(>.side){display:flex;flex-direction:column}.side{order:1}.side~:is(figure,.row,details){order:2}
 }
-`;
+${SIGNOFF_CSS}`;
 
 /** Pictures open large, with the arrow keys to go through them. Without scripts they are just pictures. */
 const PAGE_JS = `(()=>{const I=[...document.querySelectorAll("main figure img")];if(!I.length||!window.HTMLDialogElement)return;const e=(t,x)=>Object.assign(document.createElement(t),x),d=e("dialog",{ariaLabel:"Picture"}),g=e("img",{alt:""}),c=e("p"),r=e("div");let n=0;const show=i=>{n=(i+I.length)%I.length;g.src=I[n].currentSrc||I[n].src;g.alt=I[n].alt;c.innerHTML=I[n].closest("figure").querySelector("figcaption")?.innerHTML||""},b=(t,f)=>r.append(e("button",{type:"button",textContent:t,onclick:f}));if(I.length>1)b("Previous",()=>show(n-1));b("Close",()=>d.close());if(I.length>1)b("Next",()=>show(n+1));d.append(g,c,r);document.body.append(d);d.onclick=v=>{if(v.target===d||v.target===g)d.close()};d.onkeydown=v=>{if(v.key==="ArrowRight")show(n+1);if(v.key==="ArrowLeft")show(n-1)};I.forEach((m,i)=>{const z=e("button",{type:"button",className:"zoom",ariaLabel:"Open picture: "+m.alt});m.replaceWith(z);z.append(m);z.onclick=()=>{show(i);d.showModal();r.lastChild.focus()}})})()`;
@@ -372,13 +401,16 @@ export function renderPage(input: PageInput): string {
   const prose = (b: string, text: string) => textBlocks(text).map((x) =>
     "items" in x ? `<${x.tag}>${x.items.map((i) => `<li>${inline(b, i)}</li>`).join("")}</${x.tag}>` : `<p>${inline(b, x.p).replace(/\n/g, "<br>")}</p>`).join("\n");
 
+  const cover = review.cover ? input.shotUrl(review.cover) : null;
   const byPoint = new Map(clips.flatMap((c, i) => (c.point ? [[c.point, i] as const] : [])));
-  const sections = buckets.map((b) => {
+  const coverOf = cover ? input.points.find((p) => p.id === review.cover_from && !byPoint.has(p.id)) : undefined;
+  const parts = buckets.map((b) => {
     const s = review.sections[b], text = s?.prose.trim() ? prose(b, s.prose) : "";
     const pts = pointsIn(input.points, b), here = clips.map((_, i) => i).filter((i) => home[i] === b);
     // Each moment shows once: as its clip, inside another clip that covers it, or as its picture. The rest are a list.
     const under = new Map<number, Point[]>(here.map((i) => [i, []])), shots: { t: number; html: string }[] = [], rest: Point[] = [];
     for (const p of pts) {
+      if (cover && p.id === review.cover_from && !byPoint.has(p.id)) continue; // it is under the picture at the top
       const i = byPoint.get(p.id) ?? here.find((n) => p.time >= clips[n].start && p.time <= clips[n].end), url = p.screenshot ? input.shotUrl(p.screenshot) : null;
       if (i !== undefined && under.has(i)) under.get(i)!.push(p);
       else if (url) shots.push({ t: p.time, html: `<figure><img src="${esc(url)}" alt="${esc(p.text.trim() || `Screenshot of ${title}`)}" loading="lazy">${caption(p.text.trim(), [p])}</figure>` });
@@ -388,37 +420,63 @@ export function renderPage(input: PageInput): string {
       const own = under.get(i)!, mine = own.find((p) => p.id === clips[i].point);
       return { t: clips[i].start, html: clipFigure(i, mine?.text.trim() || clips[i].title.trim(), mine ? [mine, ...own.filter((p) => p !== mine)] : own) };
     });
-    // The first clip, or else the first picture, stands beside the text. The others follow in a grid.
-    const lead = films.shift() ?? shots.shift(), more = [...films, ...shots].sort((x, y) => x.t - y.t);
-    const list = rest.length ? `<ul class="moments">\n${rest.map((p) => `<li>${esc(p.text.trim())} ${said(p)}</li>`).join("\n")}\n</ul>` : "";
-    // Written sections keep these folded away. A section with no writing shows them.
-    const moments = !list ? "" : text ? `<details><summary>${rest.length} moment${rest.length === 1 ? "" : "s"} from the recording</summary>${list}</details>` : list;
-    const head = `${INTRO.includes(b) ? "" : `<h2>${esc(pageHeading(b))}</h2>\n`}${text}`, leadHtml = lead?.html.replace("<figure", '<figure class="lead"') ?? "";
-    return `<section id="${esc(b)}"${INTRO.includes(b) ? ` aria-label="${esc(pageHeading(b))}"` : ""}>
-${[`<div class="${text && lead ? "duo" : "solo"}"><div class="text${text && drafts.includes(b) ? " unchecked" : ""}">${head}</div>${leadHtml}</div>`, more.length ? `<div class="gallery">${more.map((x) => x.html).join("\n")}</div>` : "", moments].filter(Boolean).join("\n")}
-</section>`;
+    const list = rest.map((p) => `<li>${esc(p.text.trim())} ${said(p)}</li>`);
+    return { b, text, films: films.map((x) => x.html), shots: shots.sort((x, y) => x.t - y.t).map((x) => x.html), rest: list };
   });
+  const as = (cls: string, html: string) => html.replace("<figure", `<figure class="${cls}"`);
+  const row = (figs: readonly string[]) => (figs.length === 1 ? as("wide", figs[0]) : figs.length ? `<div class="row${[4, 7, 8, 11, 12].includes(figs.length) ? " four" : figs.length > 2 ? " three" : ""}">${figs.join("\n")}</div>` : "");
+  type Part = (typeof parts)[number];
+  // Written sections keep moments without a picture folded away. A section with no writing shows them.
+  const folded = (x: Part) => { const ul = `<ul class="moments">\n${x.rest.join("\n")}\n</ul>`; return !x.rest.length ? "" : x.text ? `<details><summary>${x.rest.length} moment${x.rest.length === 1 ? "" : "s"} from the recording</summary>${ul}</details>` : ul; };
+  const open = (b: string) => `<section id="${esc(b)}"${INTRO.includes(b) ? ` aria-label="${esc(pageHeading(b))}"` : ""}>`;
+  const heading = (b: string) => (INTRO.includes(b) ? "" : `<h2>${esc(pageHeading(b))}</h2>`);
+  const words = (x: Part, html = x.text) => (html ? `<div class="text${drafts.includes(x.b) ? " unchecked" : ""}">${html}</div>` : "");
+  let left = false, big = false;
+  /** Laid out like an article: a picture set into the text, a clip across the column or wider, the others in a row. */
+  const essay = (x: Part) => {
+    const shots = [...x.shots], films = [...x.films];
+    // One picture can sit beside the words when there are enough of them to run around it.
+    const beside = x.text.length > 220 && (shots.length === 1 || (films.length && shots.length % 3 === 1)) ? as((left = !left) ? "side" : "side left", shots.shift()!) : "";
+    const lead = films.shift(), leadHtml = lead ? ((big = !big) ? as("wide", lead) : lead) : "";
+    // A long section carries on after its clip.
+    const cut = x.text.indexOf("</p>") + 4, split = leadHtml && !drafts.includes(x.b) && cut > 4 && x.text.length - cut > 300;
+    const body = split ? `${words(x, x.text.slice(0, cut))}\n${leadHtml}\n${words(x, x.text.slice(cut).trim())}` : `${words(x)}\n${leadHtml}`;
+    return `${open(x.b)}\n${[heading(x.b), beside, body.trim(), row([...films, ...shots]), folded(x)].filter(Boolean).join("\n")}\n</section>`;
+  };
+  /** The good, the bad and the ugly stand next to each other, with their other pictures in one row below. */
+  const spread = (xs: readonly Part[]) => {
+    const more: string[] = [];
+    const cols = xs.map((x) => { const [lead, ...others] = [...x.films, ...x.shots]; more.push(...others); return `${open(x.b)}\n${[heading(x.b), lead ?? "", words(x), folded(x)].filter(Boolean).join("\n")}\n</section>`; });
+    return `<div class="spread n${xs.length}">${cols.join("\n")}${more.length ? `\n${more.length === 1 ? `<div class="row">${more[0]}</div>` : row(more)}` : ""}</div>`;
+  };
+  const sections: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    let j = i; while (j < parts.length && SPREAD.includes(parts[j].b) && parts[j].text) j++;
+    if (j - i >= 2) { sections.push(spread(parts.slice(i, j))); i = j - 1; } else sections.push(essay(parts[i]));
+  }
   const loose = clips.map((c, i) => (home[i] === null ? clipFigure(i, c.title.trim()) : "")).filter(Boolean);
-  if (loose.length) sections.push(`<section id="clips">\n<h2>${loose.length === clips.length ? "Clips" : "More clips"}</h2>\n<div class="gallery">${loose.join("\n")}</div>\n</section>`);
+  if (loose.length) sections.push(`<section id="clips">\n<h2>${loose.length === clips.length ? "Clips" : "More clips"}</h2>\n${row(loose)}\n</section>`);
 
   const jump = [...buckets.filter((b) => !INTRO.includes(b)).map((b) => [b, pageHeading(b)]), ...(loose.length ? [["clips", loose.length === clips.length ? "Clips" : "More clips"]] : [])];
   const score = mode === "full" ? review.score.trim() : "", num = /^(\d{1,2}(?:[.,]\d)?)(?:\s*\/\s*(\d+))?$/.exec(score);
   const scoreHtml = !score ? "" : num ? `<p class="score" aria-label="Score: ${esc(score)}">${esc(num[1])}${num[2] || parseFloat(num[1]) <= 10 ? `<small>/${num[2] ?? 10}</small>` : ""}</p>` : `<p class="score${score.length > 4 ? " words" : ""}">${esc(score)}</p>`;
+  const toc = jump.length > 4 ? `<nav class="toc" aria-label="Sections">${jump.map(([id, t]) => `<a href="#${esc(id)}">${esc(t)}</a>`).join(" ")}</nav>` : "";
+  const first = INTRO.includes(buckets[0] ?? "") ? sections.shift() : ""; // the opening comes before the list of sections
   const facts = [
     review.who_for.trim() ? ["Who it's for", review.who_for.trim()] : null,
     input.event?.trim() ? ["Played at", input.event.trim()] : null,
     longDate(input.date) ? [mode === "rapid" ? "Quick take" : "Reviewed", longDate(input.date)] : null,
   ].filter((f): f is string[] => !!f);
 
-  return `${pageHead(`${title} review`, input.font, { slug: input.slug, date: input.date, saved: input.saved })}
+  return `${pageHead(`${title} review`, input.font, { slug: input.slug, was: review.was?.join(" "), date: input.date, saved: input.saved })}
 <body>
 <header><div>
-<div class="title"><div><h1>${esc(title)}</h1>
-${review.verdict.trim() ? `<p class="lede">${esc(review.verdict.trim())}</p>` : ""}</div>${scoreHtml}</div>
-${facts.length ? `<dl>${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>\n` : ""}</div></header>
-<main>
-${drafts.length ? `<p class="unchecked">Not finished: ${drafts.length === 1 ? "1 section still needs" : `${drafts.length} sections still need`} your check.</p>\n` : ""}${jump.length > 4 ? `<nav class="toc" aria-label="Sections"><ul>${jump.map(([id, t]) => `<li><a href="#${esc(id)}">${esc(t)}</a></li>`).join("")}</ul></nav>\n` : ""}${sections.join("\n") || "<p>Nothing written yet.</p>"}
+<div class="title"><h1>${esc(title)}</h1>
+${review.verdict.trim() ? `<p class="lede">${esc(review.verdict.trim())}</p>` : ""}${scoreHtml}
+${facts.length ? `<dl>${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>\n` : ""}</div></div></header>
+${cover ? `<figure class="cover"><img src="${esc(cover)}" alt="${esc(title)}">${caption(coverOf?.text.trim() ?? "", coverOf ? [coverOf] : [])}</figure>\n` : ""}<main>
+${drafts.length ? `<p class="unchecked">Not finished: ${drafts.length === 1 ? "1 section still needs" : `${drafts.length} sections still need`} your check.</p>\n` : ""}${[first, toc, ...sections, signoffHtml(review.signoff ?? {})].filter(Boolean).join("\n") || "<p>Nothing written yet.</p>"}
 </main>
 <footer>Made with Aggy Exegesis</footer>
-${/<img /.test(sections.join("")) ? `<script>${PAGE_JS}</script>\n` : ""}</body></html>`;
+${/<img /.test([first, ...sections].join("")) ? `<script>${PAGE_JS}</script>\n` : ""}</body></html>`;
 }

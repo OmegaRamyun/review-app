@@ -3,9 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clipLimit, gitUpload, parseRepo, problemOf, repoSite, uploadPage } from "./upload.ts";
+import { clipLimit, gitUpload, mediaName, parseRepo, problemOf, repoSite, uploadPage } from "./upload.ts";
 
 const sh = (cwd, ...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8" }).trim();
 const run = (args) => new Promise((res, rej) => {
@@ -19,8 +20,9 @@ function hub() {
   sh(root, "clone", "-q", bare, work); sh(work, "checkout", "-qB", "main");
   writeFileSync(join(work, "README.md"), "hello\n"); writeFileSync(join(work, "other.html"), "other\n");
   sh(work, "add", "-A"); sh(work, "commit", "-qm", "start"); sh(work, "push", "-q", "origin", "main");
-  const dir = join(root, "app copy"), up = (file, text, r = run) => gitUpload({ run: r, dir, url: `file://${bare}`, owner: "Someone", file, message: `Add ${file}`, write: async () => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, file), text); } });
-  return { root, bare, work, up, done: () => rmSync(root, { recursive: true, force: true }) };
+  const dir = join(root, "app copy"), up = (file, text, r = run) => gitUpload({ run: r, dir, url: `file://${bare}`, owner: "Someone", files: [file], folder: file.replace(/\.html$/, ""), message: `Add ${file}`, write: async () => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, file), text); } });
+  const review = (files, r = run) => gitUpload({ run: r, dir, url: `file://${bare}`, owner: "Someone", files: Object.keys(files), folder: "game", message: "Add game", write: async () => { mkdirSync(join(dir, "game"), { recursive: true }); for (const [f, d] of Object.entries(files)) writeFileSync(join(dir, f), d); } });
+  return { root, bare, work, up, review, done: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 test("repository addresses", () => {
@@ -52,6 +54,38 @@ test("adds a review and keeps every other file", async () => {
     const n = sh(h.bare, "rev-list", "--count", "main");
     await h.up("game.html", "two");
     assert.equal(sh(h.bare, "rev-list", "--count", "main"), n, "the same page again adds nothing");
+  } finally { h.done(); }
+});
+
+test("a clip that didn't change isn't sent again, and one the page dropped is taken out", async () => {
+  const h = hub(), clip = () => randomBytes(3e6), a = clip(), b = clip(), c = clip(), name = async (d) => `game/${await mediaName("clip", new Blob([d], { type: "video/mp4" }))}`;
+  const [A, B, C] = await Promise.all([a, b, c].map(name)), size = () => +/size-pack: (\d+)/.exec((sh(h.bare, "repack", "-adq"), sh(h.bare, "count-objects", "-v")))[1] * 1024;
+  let sent = 0; const spy = async (args) => { if (!args.includes("push")) return run(args); const r = await run(args.map((x) => (x === "-q" ? "--progress" : x))); sent = /Writing objects:.*?, ([\d.]+) (\w+)/.exec(r.stderr.split("\r").pop()); return r; };
+  try {
+    assert.match(A, /^game\/clip-[0-9a-f]{16}\.mp4$/); assert.equal(await name(a), A);
+    await h.review({ "game.html": "one", [A]: a, [B]: b });
+    // The reviewer's own file in that folder stays.
+    sh(h.work, "pull", "-q", "origin", "main"); writeFileSync(join(h.work, "game/notes.txt"), "mine"); sh(h.work, "add", "-A"); sh(h.work, "commit", "-qm", "n"); sh(h.work, "push", "-q", "origin", "main");
+    const before = size();
+    await h.review({ "game.html": "two", [A]: a, [B]: b }, spy);
+    assert.match(sent[2], /^(bytes|KiB)$/, `sent ${sent[1]} ${sent[2]}`); assert.ok(size() - before < 1e5);
+    await h.review({ "game.html": "three", [A]: a, [C]: c }, spy);
+    assert.ok(size() - before < 3.2e6);
+    assert.deepEqual(sh(h.bare, "ls-tree", "-r", "--name-only", "main").split("\n"), ["README.md", ...[A, C].sort(), "game/notes.txt", "game.html", "other.html"].sort());
+    // Also from a computer that never uploaded before.
+    rmSync(join(h.root, "app copy"), { recursive: true });
+    const n = size(); await h.review({ "game.html": "four", [A]: a, [C]: c }, spy);
+    assert.match(sent[2], /^(bytes|KiB)$/, `sent ${sent[1]} ${sent[2]}`); assert.ok(size() - n < 1e5);
+  } finally { h.done(); }
+});
+
+test("a review with a new address leaves nothing at the old one", async () => {
+  const h = hub(), clip = `clip-${"a".repeat(16)}.mp4`;
+  try {
+    await h.review({ "game.html": "one", [`game/${clip}`]: Buffer.from("x") });
+    await gitUpload({ run, dir: join(h.root, "app copy"), url: `file://${h.bare}`, owner: "Someone", files: ["new.html", `new/${clip}`], folder: "new", was: ["game"], message: "Move", write: async () => {
+      mkdirSync(join(h.root, "app copy/new"), { recursive: true }); writeFileSync(join(h.root, "app copy/new.html"), "one"); writeFileSync(join(h.root, "app copy/new", clip), "x"); } });
+    assert.deepEqual(sh(h.bare, "ls-tree", "-r", "--name-only", "main").split("\n"), ["README.md", "new.html", `new/${clip}`, "other.html"]);
   } finally { h.done(); }
 });
 

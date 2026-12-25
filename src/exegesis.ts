@@ -290,10 +290,12 @@ export interface MdSection { label: string; prose: string; notes?: readonly MdNo
  */
 export function reviewMarkdown(
   title: string, verdict: string, who: string, score: string, sections: readonly MdSection[],
-  opts: { kicker?: string; shotPath?: (name: string) => string | null } = {},
+  opts: { kicker?: string; shotPath?: (name: string) => string | null; cover?: string; marks?: string } = {},
 ): string {
   const out = [`# ${title.trim() || "Untitled"} — review`];
   if (opts.kicker) out.push("", `*${opts.kicker}*`);
+  const cover = opts.cover && opts.shotPath ? opts.shotPath(opts.cover) : null;
+  if (cover) out.push("", `![${title.trim() || "Untitled"}](${cover})`);
   const meta = [
     verdict.trim() ? `**Verdict:** ${verdict.trim()}` : "",
     who.trim() ? `**Who it's for:** ${who.trim()}` : "",
@@ -315,5 +317,6 @@ export function reviewMarkdown(
       }
     }
   }
+  if (opts.marks) out.push("", "## Marks", "", opts.marks);
   return out.join("\n") + "\n";
 }
