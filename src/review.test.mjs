@@ -211,3 +211,18 @@ test("no picture or clip is lost, however many a section has", () => {
     assert.equal(html.split("<section").length, html.split("</section>").length); assert.equal(html.split("<div").length, html.split("</div>").length);
   }
 });
+
+test("magazine parts: the spine, a face beside the verdict, the total under the marks", () => {
+  const review = R.emptyReview(); review.score = "7"; review.signoff = { graphics: 4.5, challenge: "beginner" };
+  review.sections.verdict = { prose: "Good.", draft: false };
+  const input = { title: "Hop - Demo", mode: "full", review, points: [], shotUrl: () => null, date: "", font: "a.woff2", display: "b.woff2" };
+  const html = R.renderPage(input);
+  assert.match(html, /<h1>Hop\u00a0- Demo<\/h1>/);
+  assert.match(html, /<div class="spine" aria-hidden="true"><b>Review<\/b><\/div>/);
+  assert.match(html, /<h2>Verdict<\/h2>\n<div class="mug"><svg/);
+  assert.match(html, /<i style="--n:9"><\/i>/);
+  assert.match(html, /<p class="total">Total <b>7<\/b>\/10<\/p>/);
+  assert.ok(html.indexOf('url("a.woff2")') < html.indexOf('url("b.woff2")')); // the site takes the first font for reading
+  review.score = "Play it"; const words = R.renderPage(input);
+  assert.doesNotMatch(words, /class="mug"|class="total"/);
+});

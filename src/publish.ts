@@ -46,10 +46,10 @@ export function upsertEntry(entries: readonly SiteEntry[], entry: SiteEntry): Si
 }
 
 /** The site's front page: a plain list of every review, same look as the review pages. */
-export function renderIndex(entries: readonly SiteEntry[], font?: string): string {
+export function renderIndex(entries: readonly SiteEntry[], font?: string, display?: string): string {
   const rows = entries.map((e) =>
     `<li><a href="${esc(e.slug)}/">${esc(e.title || "Untitled")}</a><br>${esc([longDate(e.date), e.mode === "rapid" ? "quick take" : ""].filter(Boolean).join(", "))}</li>`);
-  return `${pageHead("Reviews", font)}
+  return `${pageHead("Reviews", font, {}, display)}
 <body>
 <header><div><h1>Reviews</h1></div></header>
 <main>${rows.length ? `<ul class="moments">\n${rows.join("\n")}\n</ul>` : "<p>Nothing here yet.</p>"}</main>

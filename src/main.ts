@@ -18,6 +18,7 @@ import {
   parseEleven, parseOpenAI, parseSubs, parseTranscriptFile, toSRT, transcribeTrack, type ClipAudio, type Role, type TProv,
 } from "./providers";
 import literata from "./fonts/literata.woff2?url";
+import archivo from "./fonts/archivo-heavy.woff2?url";
 import { cutClip, encodeClip, extractAudio, grabFrame, pageCopy, probe, remuxToMp4, sampleColors, webCopy, webPicture, type Cancel, type PageCopy, type TrackMeta } from "./media";
 import { zip, type ZipEntry } from "./zip";
 import { idb, persistStorage } from "./store";
@@ -2548,11 +2549,17 @@ async function ensureSlug() {
   S.rv.slug = chooseSlug(S.rv.slug, S.title, S.sid!, entries);
   return S.rv.slug;
 }
-let fontUrl: Promise<string | undefined> | null = null;
-/** The reading font as a data URL, so the page needs no other file. */
-const pageFont = () => (fontUrl ??= literata.startsWith("data:") ? Promise.resolve(literata) : fetch(literata).then((r) => (r.ok ? r.blob() : Promise.reject(new Error("no font")))).then(blobToDataUrl).catch(() => { fontUrl = null; return undefined; }));
-function pageFor(rec: SessionRecord, shotUrlFn: (name: string) => string | null, clips: readonly PageClip[], font?: string) {
-  return renderPage({ title: rec.title, event: rec.event, mode: rec.mode === "rapid" ? "rapid" : "full", review: parseReview(JSON.stringify(rec.review)), points: (rec.points || emptyPoints()).points, shotUrl: shotUrlFn, clips, font, slug: rec.review.slug, saved: new Date().toISOString(), fromGame: (p) => quoteIsGame(p, rec.segments || []), date: rec.date || new Date().toISOString() });
+interface PageFonts { font?: string; display?: string }
+const fontUrls = new Map<string, Promise<string | undefined>>();
+const fontData = (url: string) => {
+  let got = fontUrls.get(url);
+  if (!got) fontUrls.set(url, got = url.startsWith("data:") ? Promise.resolve(url) : fetch(url).then((r) => (r.ok ? r.blob() : Promise.reject(new Error("no font")))).then(blobToDataUrl).catch(() => { fontUrls.delete(url); return undefined; }));
+  return got;
+};
+/** The page's fonts as data URLs, so the page needs no other file. */
+const pageFonts = async (): Promise<PageFonts> => { const [font, display] = await Promise.all([fontData(literata), fontData(archivo)]); return { font, display }; };
+function pageFor(rec: SessionRecord, shotUrlFn: (name: string) => string | null, clips: readonly PageClip[], fonts: PageFonts) {
+  return renderPage({ title: rec.title, event: rec.event, mode: rec.mode === "rapid" ? "rapid" : "full", review: parseReview(JSON.stringify(rec.review)), points: (rec.points || emptyPoints()).points, shotUrl: shotUrlFn, clips, ...fonts, slug: rec.review.slug, saved: new Date().toISOString(), fromGame: (p) => quoteIsGame(p, rec.segments || []), date: rec.date || new Date().toISOString() });
 }
 /** Every saved clip of a review, ready for its page. `url` says where each file will be. */
 /** What is on the page: its clips in seconds, and roughly what its pictures weigh. */
@@ -2643,7 +2650,7 @@ function closePreview() {
 $("pvBtn").addEventListener("click", () => withClips("pvBtn", async () => {
   const rec = record(), shots = await shotsDataUrls(rec);
   const { clips, missing } = await pageClips(rec, (b) => { const u = URL.createObjectURL(b); pvUrls.push(u); return u; }, Infinity, false);
-  $<HTMLIFrameElement>("pvFrame").srcdoc = pageFor(rec, (n) => shots.get(n) || null, clips, await pageFont())
+  $<HTMLIFrameElement>("pvFrame").srcdoc = pageFor(rec, (n) => shots.get(n) || null, clips, await pageFonts())
     .replace("<head>", '<head><base href="about:srcdoc">'); // keeps "Jump to a section" inside the preview
   $("preview").hidden = false; $("pvClose").focus();
   return missing;
@@ -2654,7 +2661,7 @@ $("dlHtml").addEventListener("click", () => {
   void withClips("dlHtml", async () => {
     await markExported();
     const rec = record(), shots = await shotsDataUrls(rec), { clips, missing } = await pageClips(rec, blobToDataUrl);
-    await saveOut(`${rec.review.slug}.html`, pageFor(rec, (n) => shots.get(n) || null, clips, await pageFont()), "text/html");
+    await saveOut(`${rec.review.slug}.html`, pageFor(rec, (n) => shots.get(n) || null, clips, await pageFonts()), "text/html");
     return missing;
   });
 });
@@ -2662,7 +2669,7 @@ $("dlZip").addEventListener("click", () => {
   if (exportBlocker()) return;
   void withClips("dlZip", async () => {
     await markExported();
-    const all = await allSessions(), font = await pageFont();
+    const all = await allSessions(), fonts = await pageFonts();
     const recs = all.filter((r) => r.id === S.sid || (r.review?.publish_state && r.review.publish_state !== "draft" && r.review.slug));
     if (!recs.some((r) => r.id === S.sid)) recs.push(record());
     const files: ZipEntry[] = []; let entries: ReturnType<typeof upsertEntry> = [], missing = 0;
@@ -2678,11 +2685,11 @@ $("dlZip").addEventListener("click", () => {
         const pic = await webPicture(b, n === rec.review?.cover), name = pic.type === "image/webp" ? n.replace(/\.\w+$/, ".webp") : n;
         names.set(n, `shots/${name}`); files.push({ name: `${sl}/shots/${name}`, data: new Uint8Array(await pic.arrayBuffer()) });
       }
-      files.push({ name: `${sl}/index.html`, data: pageFor(rec, shot, got.clips, font) });
+      files.push({ name: `${sl}/index.html`, data: pageFor(rec, shot, got.clips, fonts) });
       files.push({ name: `${sl}/review.md`, data: mdFor(rec, shot) });
       entries = upsertEntry(entries, { slug: sl, session_id: rec.id, title: rec.title || "Untitled", date: rec.date || "", mode: rec.mode === "rapid" ? "rapid" : "full" });
     }
-    files.unshift({ name: "index.html", data: renderIndex(entries, font) });
+    files.unshift({ name: "index.html", data: renderIndex(entries, fonts.font, fonts.display) });
     await saveOut("review-site.zip", new Blob([zip(files) as unknown as BlobPart], { type: "application/zip" }), "application/zip");
     if (!missing) toast(`Saved ${entries.length} review${entries.length === 1 ? "" : "s"}. Upload the folder to any website host.`);
     return missing;
@@ -2710,15 +2717,16 @@ async function pageFiles() {
   const put = async (kind: "clip" | "picture" | "font", b: Blob) => { const path = `${slug}/${await mediaName(kind, b)}`; files.set(path, b); return path; };
   const { clips, missing } = await pageClips(rec, (b, name) => put(name.endsWith(".jpg") ? "picture" : "clip", b));
   for (const n of shotNames(rec)) { const b = await idb.get<Blob>("shots", `${rec.id}/${n}`); if (b) shots.set(n, await put("picture", await webPicture(b, n === rec.review?.cover))); }
-  const face = await pageFont(), font = face && await put("font", new Blob([Uint8Array.from(atob(face.slice(face.indexOf(",") + 1)), (c) => c.charCodeAt(0))], { type: "font/woff2" }));
-  const html = pageFor(rec, (n) => shots.get(n) || null, clips, font);
+  const putFont = async (data?: string) => data && await put("font", new Blob([Uint8Array.from(atob(data.slice(data.indexOf(",") + 1)), (c) => c.charCodeAt(0))], { type: "font/woff2" }));
+  const face = await pageFonts(), fonts = { font: await putFont(face.font), display: await putFont(face.display) };
+  const html = pageFor(rec, (n) => shots.get(n) || null, clips, fonts);
   for (const path of files.keys()) if (!html.includes(`"${path}"`)) files.delete(path); // a picture whose moment shows a clip
   files.set(`${slug}.html`, new Blob([html], { type: "text/html" }));
   return { files, missing };
 }
 async function pageWithin(limit: number) {
-  const rec = record(), shots = await shotsDataUrls(rec), font = await pageFont();
-  const make = async (max?: number) => { const got = await pageClips(rec, blobToDataUrl, max); return { ...got, html: pageFor(rec, (n) => shots.get(n) || null, got.clips, font) }; };
+  const rec = record(), shots = await shotsDataUrls(rec), fonts = await pageFonts();
+  const make = async (max?: number) => { const got = await pageClips(rec, blobToDataUrl, max); return { ...got, html: pageFor(rec, (n) => shots.get(n) || null, got.clips, fonts) }; };
   let page = await make();
   if (new Blob([page.html]).size > limit) {
     const b64 = page.clips.map((c) => c.src.length), rest = page.html.length - b64.reduce((a, n) => a + n, 0);

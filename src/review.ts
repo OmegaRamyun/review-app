@@ -1,7 +1,7 @@
 // Pure Assemble logic: review model, AI-draft prompt + response parsing, and the
 // styled page renderer. No DOM, no Tauri, so `node --test` can exercise it
 // (see review.test.mjs). Persisted as `review.json` in the session folder.
-import { parseSignoff, signoffHtml, SIGNOFF_CSS, type Signoff } from "./signoff";
+import { face, mood, parseSignoff, signoffHtml, SIGNOFF_CSS, type Signoff } from "./signoff";
 import { bucketLabel, bucketsFor, FULL_BUCKETS, RAPID_BUCKETS, type Mode, type Point } from "./points";
 
 export interface SectionText {
@@ -203,6 +203,8 @@ export interface PageInput {
   fromGame?: (p: Point) => boolean;
   /** Reading font as a URL; without it the page uses the reader's own serif font. */
   font?: string;
+  /** The heavy face for headings and captions. */
+  display?: string;
   event?: string;
   /** ISO date of the review. */
   date: string;
@@ -256,57 +258,65 @@ export function longDate(iso: string): string {
 }
 
 export const PAGE_CSS = `
-:root{color-scheme:light dark;--page:60rem;--bg:#fff8f8;--ink:#22191b;--soft:#5b494e;--line:#e6d0d6;--accent:#a2195a;--top:#ffd9e3;--top-ink:#3e001d;--unchecked:#ffe1ea}
-@media (prefers-color-scheme:dark){:root{--bg:#191113;--ink:#f1dfe2;--soft:#d7c1c6;--line:#46353a;--accent:#ffb0cb;--top:#5f1134;--top-ink:#ffd9e3;--unchecked:#3f2430}}
+:root{color-scheme:light dark;--page:60rem;--bg:#fff8f8;--ink:#22191b;--soft:#5b494e;--line:#e6d0d6;--accent:#a2195a;--top:#ffd9e3;--top-ink:#3e001d;--unchecked:#ffe1ea;--hot:#d81b60;--plate:#160a11;--strip:#f3dbe2;--strip2:#e9c9d3;--head:Archivo,"Arial Narrow",Arial,sans-serif}
+@media (prefers-color-scheme:dark){:root{--bg:#191113;--ink:#f1dfe2;--soft:#d7c1c6;--line:#46353a;--accent:#ffb0cb;--top:#5f1134;--top-ink:#ffd9e3;--unchecked:#3f2430;--plate:#4a2433;--strip:#34232a;--strip2:#432d36}}
 *{box-sizing:border-box}
 body{margin:0;overflow-x:clip;background:var(--bg);color:var(--ink);font:1.1875rem/1.7 Literata,Georgia,"Noto Serif",serif;overflow-wrap:break-word;-webkit-text-size-adjust:100%}
-header>div{max-width:74rem;margin:0 auto;padding:1.75rem clamp(1.25rem,4vw,2.5rem) clamp(2.5rem,5vw,4rem)}
+header>div{max-width:74rem;margin:0 auto;padding:1.75rem clamp(1.25rem,4vw,2.5rem) clamp(1.5rem,3vw,2.25rem)}
 header{background:var(--top);color:var(--top-ink)}
-.title{max-width:56rem;margin:clamp(1rem,4vw,2.5rem) auto 0;text-align:center}
-h1{font-size:clamp(2.5rem,8vw,5.5rem);line-height:1.02;font-weight:650;letter-spacing:-.03em;margin:0;text-wrap:balance}
-.lede{font-size:clamp(1.3125rem,2.6vw,1.75rem);line-height:1.35;font-style:italic;margin:1.25rem auto 0;max-width:36rem;text-wrap:balance}
-.score{margin:1.5rem 0 0;font-size:clamp(3.5rem,8vw,5.5rem);line-height:1;font-weight:650;letter-spacing:-.04em}
-.score small{margin-left:.1em;font-size:.36em;font-weight:500;letter-spacing:0;opacity:.8}
-.score.words{font-size:clamp(1.75rem,4vw,2.5rem);line-height:1.1;letter-spacing:-.02em}
-dl{display:flex;flex-wrap:wrap;justify-content:center;gap:.5rem 2.25rem;margin:1.5rem 0 0;font-size:1rem;line-height:1.45;text-align:center}
-dt{opacity:.85}dd{margin:0;font-weight:650}
+.title{margin-top:clamp(1rem,3vw,2rem);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem clamp(1rem,4vw,3rem);align-items:end}
+.title>:is(h1,.lede,dl):not(:has(~.score)){grid-column:1/-1}
+h1{font:900 clamp(2.75rem,9vw,7rem)/.92 var(--head);letter-spacing:-.035em;word-spacing:.08em;margin:0;text-wrap:balance}
+.lede{grid-column:1;font-size:clamp(1.25rem,2.4vw,1.75rem);line-height:1.35;font-style:italic;margin:.9rem 0 0;max-width:36rem;text-wrap:balance}
+.score{grid-column:2;grid-row:1/3;align-self:end;margin:0;padding:.14em .28em .16em .24em;background:var(--hot);color:#fff;border-radius:0 .32em 0 0;font:900 clamp(3.5rem,10vw,8rem)/.9 var(--head);letter-spacing:-.04em}
+.score small{margin-left:.08em;font-size:.32em;font-weight:700;letter-spacing:0}
+.score.words{font-size:clamp(1.5rem,4vw,2.5rem);line-height:1.1;letter-spacing:-.02em}
+dl{grid-column:1/-1;display:flex;flex-wrap:wrap;margin:1.5rem 0 0;font-size:1rem;line-height:1.4}
+dl div{flex:1 1 auto;padding:.4rem .9rem;background:var(--strip);color:var(--ink)}dl div:nth-child(even){background:var(--strip2)}
+dt{display:inline;font:750 1rem/1.4 var(--head)}dt::after{content:": "}dd{display:inline;margin:0}
 .cover{margin:0;padding-inline:clamp(0rem,4vw,2.5rem);background:linear-gradient(var(--top) clamp(6rem,20vw,16rem),transparent 0)}
 .cover img{max-width:69rem;margin-inline:auto;max-height:none}
 .cover figcaption{max-width:69rem;margin-inline:auto}
-@media (max-width:40rem){.cover{padding:0}.cover img{border-radius:0}.cover figcaption{padding-inline:1.25rem}}
+@media (max-width:40rem){.cover{padding:0}.cover figcaption{padding-inline:1.25rem}dl div{flex-basis:100%}}
 main>*,footer{max-width:40rem;margin-inline:auto}
 main{padding:clamp(2.5rem,6vw,4.5rem) 1.25rem 1rem}
-footer{padding:4rem 1.25rem 3rem;font-size:1rem;color:var(--soft)}
+footer{max-width:42.5rem;padding:4rem 1.25rem 3rem;font-size:1rem;color:var(--soft)}
 section{display:flow-root;scroll-margin-top:1.5rem}
 section+section,section+.spread,.spread+section{margin-top:clamp(2.75rem,5vw,3.75rem)}
-h2{font-size:clamp(1.625rem,3vw,2rem);line-height:1.2;font-weight:650;letter-spacing:-.02em;margin:0 0 .75rem;text-wrap:balance}
+h2{font:850 clamp(1.875rem,3.4vw,2.5rem)/1.05 var(--head);letter-spacing:-.02em;word-spacing:.08em;margin:0 0 .75rem;text-wrap:balance}
 .text>:last-child{margin-bottom:0}
 p{margin:0 0 1em}
 #overview .text,#rapid-overview .text{font-size:1.3125rem;line-height:1.6}
-#overview .text>p:first-of-type::first-letter,#rapid-overview .text>p:first-of-type::first-letter{float:left;font-size:4.300em;line-height:.8;font-weight:650;color:var(--accent);padding:.06em .1em 0 0}
+#overview .text>p:first-of-type::first-letter,#rapid-overview .text>p:first-of-type::first-letter{float:left;font:900 4.500em/.74 var(--head);color:var(--hot);padding:.07em .08em 0 0}
 #verdict .text{font-size:1.3125rem;line-height:1.55}
 a{color:var(--accent);text-underline-offset:.15em}
-.toc{margin-top:2.5rem;margin-bottom:2.75rem;padding-block:1rem;border-block:1px solid var(--line);font-size:1rem;line-height:1.9;text-align:center}
-.toc a{white-space:nowrap;margin-inline:.45rem}
+.toc{margin-top:2.5rem;margin-bottom:2.75rem;padding-block:1rem;border-block:1px solid var(--line);font:700 1rem/1.9 var(--head)}
+.toc a{white-space:nowrap;margin-right:.9rem}
 ul{list-style:none;margin:0;padding:0}
 .text ul,.text ol{margin:0 0 1em;padding-left:1.25rem}.text ul{list-style:disc}
 .text li{margin-bottom:.5em;padding-left:.25rem}.text li::marker{color:var(--accent)}
 figure{margin:1.75rem 0;min-width:0;scroll-margin-top:1.5rem}
 section>figure:last-child,.row:last-child{margin-bottom:0}
-video,img{display:block;width:100%;height:auto;max-height:80vh;border-radius:6px;object-fit:contain}
+video,img{display:block;width:100%;height:auto;max-height:80vh;object-fit:contain}
+figure :is(video,img){border:2px solid var(--plate)}
+:is(.wide,.cover) :is(video,img){border:clamp(.4rem,1vw,.7rem) solid var(--hot);border-radius:0 clamp(1.75rem,5vw,3.5rem) 0 0}
+:is(.wide,.cover) img{border-bottom-left-radius:clamp(1.75rem,5vw,3.5rem)}
 video{background:#000}
-.zoom{display:block;width:100%;padding:0;border:0;background:none;border-radius:6px;cursor:zoom-in}
-figcaption{max-width:40rem;font-size:1rem;line-height:1.45;margin-top:.6rem;text-wrap:pretty}
+.zoom{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}
+figcaption{max-width:40rem;font:750 1rem/1.35 var(--head);margin-top:.6rem;text-wrap:pretty}
 figcaption span{display:block;margin-top:.6rem}
-figcaption q,.moments q{display:block;font-size:.9375rem;font-style:italic;color:var(--soft);margin-top:.15rem}
-.pull{margin:2rem 0;font-size:clamp(1.5rem,3vw,1.875rem);line-height:1.3;font-style:italic;color:var(--accent);text-align:center;text-wrap:balance}
-.pull small{display:block;margin-top:.5rem;font-size:1rem;font-style:normal;color:var(--soft)}
+figcaption q,.moments q{display:block;font:italic 400 .9375rem/1.45 Literata,Georgia,serif;color:var(--soft);margin-top:.2rem}
 .row{display:grid;gap:1.5rem;margin:1.75rem 0}
+.row:is(.three,.four){gap:1.5rem .75rem;border-top:.5rem solid var(--hot)}.row.four figcaption{font-size:.9375rem}
 .row figure{margin:0}
 details{margin:1.5rem 0 0;font-size:1rem}
 summary{cursor:pointer;color:var(--accent);padding:.6rem 0;width:fit-content}
 summary:focus-visible,a:focus-visible,video:focus-visible,.zoom:focus-visible,dialog button:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:6px}
 .moments li{padding:.75rem 0;border-top:1px solid var(--line)}
+#verdict{border:2px solid var(--plate);border-top:0;border-left:0;border-radius:0 0 2rem 0;padding:0 1.25rem 1.5rem 0}
+#verdict h2{margin:0 -1.25rem 1.25rem 0;padding:.35em .5em .4em;background:var(--hot);color:#fff;border-radius:0 0 0 .5em}
+.mug{float:right;width:clamp(6.5rem,22vw,9rem);margin:.25rem 0 .75rem 1.25rem;border:.45rem solid var(--hot);border-radius:50%;overflow:hidden;shape-outside:circle()}.mug svg{display:block}
+.spine{display:none}
 .unchecked{background:var(--unchecked);border-radius:12px;padding:.75rem 1rem;margin-inline:-1rem}
 dialog{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:clamp(1rem,3vw,2.5rem);border:0;background:rgba(20,8,13,.96);color:#fff}
 dialog[open]{display:grid;grid-template-rows:minmax(0,1fr) auto auto;gap:1rem;justify-items:center}
@@ -326,10 +336,18 @@ main>.signoff{left:auto;transform:none;width:auto;max-width:60rem}
 .side{width:21rem;margin-right:-10rem}.side.left{margin-left:-10rem}
 .side figcaption{font-size:.9375rem}
 .spread{max-width:60rem;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 2.5rem}.spread.n3{grid-template-columns:repeat(3,minmax(0,1fr))}
-.spread section+section{margin:0}.spread section{border-top:3px solid var(--accent);padding-top:.9rem}
+.spread section+section{margin:0}.spread h2{padding:.35em .5em .4em;background:var(--plate);color:#fff;border-radius:0 .5em 0 0;font-size:1.75rem}
 .spread .text{font-size:1.0625rem;line-height:1.6}
 .spread>.row{grid-column:1/-1;grid-row:2;left:0;width:auto;transform:none;margin-top:2.5rem}
 }
+@media (min-width:80rem){
+body{padding-left:5rem}header,.cover{margin-left:-5rem;padding-left:5rem}.cover{padding-left:7.5rem}
+.spine{display:block;position:fixed;z-index:1;left:1rem;top:1rem;bottom:1rem;width:3rem;background:var(--hot);border:2px solid var(--plate);border-radius:0 1.5rem 1.5rem 1.5rem}
+.spine b{position:absolute;left:.55rem;right:.55rem;top:.55rem;height:15rem;padding:1.1rem 0;border-radius:99px;background:var(--plate);color:#fff;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;justify-content:flex-end;font:750 1.0625rem/1 var(--head);letter-spacing:.02em;white-space:nowrap}
+@supports (animation-timeline:scroll()){.spine b{animation:read linear both;animation-timeline:scroll()}}
+}
+@keyframes read{from{top:.55rem}to{top:calc(100% - 15.55rem)}}
+@media print{.spine{display:none}}
 @media (max-width:40rem){
 .row:has(figure+figure){display:flex;gap:1rem;overflow-x:auto;scroll-snap-type:x mandatory;margin-inline:-1.25rem;padding:0 1.25rem .75rem;scroll-padding-inline:1.25rem}
 .row:has(figure+figure) figure{flex:0 0 82%;scroll-snap-align:start}
@@ -338,15 +356,18 @@ section:has(>.side){display:flex;flex-direction:column}.side{order:1}.side~:is(f
 }
 ${SIGNOFF_CSS}`;
 
+/** The black slot in the spine moves down as you read, and says which section you are in. */
+const SPINE_JS = `(()=>{const l=document.querySelector(".spine b"),H=[...document.querySelectorAll("main h2")],T=l.textContent;let q=0;const f=()=>{q=0;let t=T;for(const h of H)if(h.getBoundingClientRect().top<innerHeight*.4)t=h.textContent;if(l.textContent!==t)l.textContent=t};addEventListener("scroll",()=>{q||=requestAnimationFrame(f)},{passive:true});f()})()`;
+
 /** Pictures open large, with the arrow keys to go through them. Without scripts they are just pictures. */
 const PAGE_JS = `(()=>{const I=[...document.querySelectorAll("main figure img")];if(!I.length||!window.HTMLDialogElement)return;const e=(t,x)=>Object.assign(document.createElement(t),x),d=e("dialog",{ariaLabel:"Picture"}),g=e("img",{alt:""}),c=e("p"),r=e("div");let n=0;const show=i=>{n=(i+I.length)%I.length;g.src=I[n].currentSrc||I[n].src;g.alt=I[n].alt;c.innerHTML=I[n].closest("figure").querySelector("figcaption")?.innerHTML||""},b=(t,f)=>r.append(e("button",{type:"button",textContent:t,onclick:f}));if(I.length>1)b("Previous",()=>show(n-1));b("Close",()=>d.close());if(I.length>1)b("Next",()=>show(n+1));d.append(g,c,r);document.body.append(d);d.onclick=v=>{if(v.target===d||v.target===g)d.close()};d.onkeydown=v=>{if(v.key==="ArrowRight")show(n+1);if(v.key==="ArrowLeft")show(n-1)};I.forEach((m,i)=>{const z=e("button",{type:"button",className:"zoom",ariaLabel:"Open picture: "+m.alt});m.replaceWith(z);z.append(m);z.onclick=()=>{show(i);d.showModal();r.lastChild.focus()}})})()`;
 
-export function pageHead(title: string, font?: string, about: Record<string, string | undefined> = {}): string {
+export function pageHead(title: string, font?: string, about: Record<string, string | undefined> = {}, display?: string): string {
   const meta = Object.entries(about).map(([k, v]) => (v ? `<meta name="aggy:${k}" content="${esc(v)}">` : "")).join("");
-  const face = font ? `@font-face{font-family:Literata;src:url("${esc(font)}") format("woff2");font-weight:200 900;font-display:swap}` : "";
+  const text = font ? `@font-face{font-family:Literata;src:url("${esc(font)}") format("woff2");font-weight:200 900;font-display:swap}` : "", heads = display ? `@font-face{font-family:Archivo;src:url("${esc(display)}") format("woff2");font-weight:650 900;font-display:swap}` : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title>${meta}<style>${face}${PAGE_CSS}</style></head>`;
+<title>${esc(title)}</title>${meta}<style>${text}${heads}${PAGE_CSS}</style></head>`;
 }
 
 /** Paragraphs and lists. Lines that start with "- ", "* ", "• " or "1. " are a list, even straight after a sentence. */
@@ -401,6 +422,9 @@ export function renderPage(input: PageInput): string {
   const prose = (b: string, text: string) => textBlocks(text).map((x) =>
     "items" in x ? `<${x.tag}>${x.items.map((i) => `<li>${inline(b, i)}</li>`).join("")}</${x.tag}>` : `<p>${inline(b, x.p).replace(/\n/g, "<br>")}</p>`).join("\n");
 
+  const score = mode === "full" ? review.score.trim() : "", num = /^(\d{1,2}(?:[.,]\d)?)(?:\s*\/\s*(\d+))?$/.exec(score);
+  const top = num ? +(num[2] ?? 10) : 0, out5 = num && top ? (parseFloat(num[1].replace(",", ".")) / top) * 5 : 0;
+  const scoreHtml = !score ? "" : num ? `<p class="score" aria-label="Score: ${esc(score)}">${esc(num[1])}${num[2] || parseFloat(num[1]) <= 10 ? `<small>/${num[2] ?? 10}</small>` : ""}</p>` : `<p class="score${score.length > 4 ? " words" : ""}">${esc(score)}</p>`;
   const cover = review.cover ? input.shotUrl(review.cover) : null;
   const byPoint = new Map(clips.flatMap((c, i) => (c.point ? [[c.point, i] as const] : [])));
   const coverOf = cover ? input.points.find((p) => p.id === review.cover_from && !byPoint.has(p.id)) : undefined;
@@ -440,8 +464,9 @@ export function renderPage(input: PageInput): string {
     const lead = films.shift(), leadHtml = lead ? ((big = !big) ? as("wide", lead) : lead) : "";
     // A long section carries on after its clip.
     const cut = x.text.indexOf("</p>") + 4, split = leadHtml && !drafts.includes(x.b) && cut > 4 && x.text.length - cut > 300;
+    const mug = x.b === "verdict" && out5 ? `<div class="mug">${face(mood(out5))}</div>` : "";
     const body = split ? `${words(x, x.text.slice(0, cut))}\n${leadHtml}\n${words(x, x.text.slice(cut).trim())}` : `${words(x)}\n${leadHtml}`;
-    return `${open(x.b)}\n${[heading(x.b), beside, body.trim(), row([...films, ...shots]), folded(x)].filter(Boolean).join("\n")}\n</section>`;
+    return `${open(x.b)}\n${[heading(x.b), mug, beside, body.trim(), row([...films, ...shots]), folded(x)].filter(Boolean).join("\n")}\n</section>`;
   };
   /** The good, the bad and the ugly stand next to each other, with their other pictures in one row below. */
   const spread = (xs: readonly Part[]) => {
@@ -458,8 +483,6 @@ export function renderPage(input: PageInput): string {
   if (loose.length) sections.push(`<section id="clips">\n<h2>${loose.length === clips.length ? "Clips" : "More clips"}</h2>\n${row(loose)}\n</section>`);
 
   const jump = [...buckets.filter((b) => !INTRO.includes(b)).map((b) => [b, pageHeading(b)]), ...(loose.length ? [["clips", loose.length === clips.length ? "Clips" : "More clips"]] : [])];
-  const score = mode === "full" ? review.score.trim() : "", num = /^(\d{1,2}(?:[.,]\d)?)(?:\s*\/\s*(\d+))?$/.exec(score);
-  const scoreHtml = !score ? "" : num ? `<p class="score" aria-label="Score: ${esc(score)}">${esc(num[1])}${num[2] || parseFloat(num[1]) <= 10 ? `<small>/${num[2] ?? 10}</small>` : ""}</p>` : `<p class="score${score.length > 4 ? " words" : ""}">${esc(score)}</p>`;
   const toc = jump.length > 4 ? `<nav class="toc" aria-label="Sections">${jump.map(([id, t]) => `<a href="#${esc(id)}">${esc(t)}</a>`).join(" ")}</nav>` : "";
   const first = INTRO.includes(buckets[0] ?? "") ? sections.shift() : ""; // the opening comes before the list of sections
   const facts = [
@@ -468,15 +491,17 @@ export function renderPage(input: PageInput): string {
     longDate(input.date) ? [mode === "rapid" ? "Quick take" : "Reviewed", longDate(input.date)] : null,
   ].filter((f): f is string[] => !!f);
 
-  return `${pageHead(`${title} review`, input.font, { slug: input.slug, was: review.was?.join(" "), date: input.date, saved: input.saved })}
+  return `${pageHead(`${title} review`, input.font, { slug: input.slug, was: review.was?.join(" "), date: input.date, saved: input.saved }, input.display)}
 <body>
+<div class="spine" aria-hidden="true"><b>Review</b></div>
 <header><div>
-<div class="title"><h1>${esc(title)}</h1>
+<div class="title"><h1>${esc(title).replace(/ ([-–—]) /g, "\u00a0$1 ")}</h1>
 ${review.verdict.trim() ? `<p class="lede">${esc(review.verdict.trim())}</p>` : ""}${scoreHtml}
 ${facts.length ? `<dl>${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>\n` : ""}</div></div></header>
 ${cover ? `<figure class="cover"><img src="${esc(cover)}" alt="${esc(title)}">${caption(coverOf?.text.trim() ?? "", coverOf ? [coverOf] : [])}</figure>\n` : ""}<main>
-${drafts.length ? `<p class="unchecked">Not finished: ${drafts.length === 1 ? "1 section still needs" : `${drafts.length} sections still need`} your check.</p>\n` : ""}${[first, toc, ...sections, signoffHtml(review.signoff ?? {})].filter(Boolean).join("\n") || "<p>Nothing written yet.</p>"}
+${drafts.length ? `<p class="unchecked">Not finished: ${drafts.length === 1 ? "1 section still needs" : `${drafts.length} sections still need`} your check.</p>\n` : ""}${[first, toc, ...sections, signoffHtml(review.signoff ?? {}, num ? [num[1], num[2] || parseFloat(num[1]) <= 10 ? String(num[2] ?? 10) : ""] : undefined)].filter(Boolean).join("\n") || "<p>Nothing written yet.</p>"}
 </main>
 <footer>Made with Aggy Exegesis</footer>
+<script>${SPINE_JS}</script>
 ${/<img /.test([first, ...sections].join("")) ? `<script>${PAGE_JS}</script>\n` : ""}</body></html>`;
 }

@@ -53,19 +53,22 @@ export function face(n: number): string {
 export const challengeTile = (short: string) => `<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" fill="#7a2fa8"/><text x="50" y="62" text-anchor="middle" font-family="Literata,Georgia,serif" font-size="34" fill="#fff" textLength="80" lengthAdjust="spacingAndGlyphs">${short}</text></svg>`;
 
 export const SIGNOFF_CSS = `
-.signoff{margin-top:3.5rem;padding:1.5rem 1.25rem 1.25rem;border-radius:12px;background:#160a11;color:#fff}
+.signoff{position:relative;margin-top:3.5rem;padding:1.5rem 1.25rem 1.25rem;overflow:visible;border-radius:0 2rem 0 0;background:var(--plate);color:#fff}
+.signoff:has(.total){margin-bottom:4rem}
 .signoff h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .signoff ul{display:flex;flex-wrap:wrap;justify-content:center;gap:1.25rem .75rem}
-.signoff li{flex:0 1 calc(33.3% - .75rem);text-align:center;font-size:1.125rem;line-height:1.3}
+.signoff li{flex:0 1 calc(33.3% - .75rem);text-align:center;font:750 1.125rem/1.3 var(--head)}
 .signoff svg{display:block;width:100%;margin:.5rem 0 .4rem}
 @media (min-width:40.01rem){.signoff li{flex:1 1 0;max-width:9.500rem}}
-.signoff b{font-size:1.375rem;font-weight:500}.signoff .word{font-size:1.0625rem;line-height:1.8rem}`;
+.signoff b{font-size:1.375rem;font-weight:900}.signoff .word{font-size:1.125rem;line-height:1.8rem}
+.signoff i{display:block;height:.7rem;margin-top:.4rem;background:linear-gradient(90deg,#ff4f79 calc(var(--n)*10%),#6d5a62 0);-webkit-mask:repeating-linear-gradient(90deg,#000 0 calc(10% - 2px),transparent 0 10%);mask:repeating-linear-gradient(90deg,#000 0 calc(10% - 2px),transparent 0 10%)}
+.signoff .total{position:absolute;right:0;top:100%;margin:-1px 0 0;padding:.1em .5em .3em;background:var(--plate);font:800 1.25rem/1.1 var(--head);border-radius:0 0 0 .8em}.signoff .total b{font-size:2em;margin-left:.2em}`;
 /** The strip for the review page, or "" when nothing is marked. */
-export function signoffHtml(s: Signoff): string {
-  const tiles = MARKS.flatMap(([id, label]) => (s[id] ? [`<li>${label}${face(mood(s[id]))}<b aria-label="${s[id]} out of 5">${s[id].toFixed(1)}</b></li>`] : []));
+export function signoffHtml(s: Signoff, total?: readonly [string, string]): string {
+  const tiles = MARKS.flatMap(([id, label]) => (s[id] ? [`<li>${label}${face(mood(s[id]))}<b aria-label="${s[id]} out of 5">${s[id].toFixed(1)}</b><i style="--n:${s[id] * 2}"></i></li>`] : []));
   const c = CHALLENGES.find(([id]) => id === s.challenge);
   if (c) tiles.push(`<li>Challenge${challengeTile(c[1])}<b class="word">${c[2]}</b></li>`);
-  return tiles.length ? `<section id="signoff" class="signoff">\n<h2>Marks</h2>\n<ul>${tiles.join("")}</ul>\n</section>` : "";
+  return tiles.length ? `<section id="signoff" class="signoff">\n<h2>Marks</h2>\n<ul>${tiles.join("")}</ul>${total ? `\n<p class="total">Total <b>${total[0]}</b>${total[1] ? `/${total[1]}` : ""}</p>` : ""}\n</section>` : "";
 }
 /** The same marks as one line of text. */
 export function signoffText(s: Signoff): string {
