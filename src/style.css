@@ -193,6 +193,18 @@ input.doc-lede{min-height:0;padding:4px 8px;margin-left:-8px;width:calc(100% + 1
 .moment .acts{display:none;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 11px 12px}
 .moment:focus-within .acts{display:flex}
 .moment .acts select{width:auto;max-width:200px;min-height:32px;padding-block:4px}
+.moment video.shot{width:min(420px,calc(100% - 22px));max-width:none;height:auto;max-height:50vh;background:#000}
+.sclip p{margin:0;padding:7px 11px 2px}
+.sclip .cliptitle{min-height:0;padding:6px 10px;border-color:transparent}.sclip .cliptitle:hover{border-color:var(--outline-variant)}.sclip .cliptitle:focus{border-color:var(--primary)}
+.sclip input.time{width:5.5rem;min-height:32px;padding-block:4px;text-align:center}
+.sclip.offer .acts{display:flex}
+.addhere{margin-top:10px;margin-left:var(--margin);color:var(--primary);border-color:transparent;padding-inline:11px}
+.adder{display:grid;gap:12px;margin-top:14px;padding:16px;border-radius:var(--shape-md);background:var(--surface-high)}
+.adder .row{gap:10px}.adder>.btn{justify-self:start}
+.adder input.time{width:5.5rem;text-align:center}.adder select{width:auto;max-width:100%}
+.adder .said{font:italic 400 var(--text-sm)/1.55 var(--font-read);color:var(--on-surface-variant)}
+.tick{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding-right:8px;cursor:pointer}
+.tick input{width:20px;height:20px;margin:0;accent-color:var(--primary)}
 #addSec{align-self:flex-start;width:auto;border-radius:var(--shape-full);padding-inline:16px;font-weight:600}
 #exportCard{display:grid;gap:12px;padding-top:24px;border-top:1px solid var(--outline-variant)}
 #exportCard h3{font:600 1.5rem/1.2 var(--font-read);letter-spacing:-.02em}
@@ -316,6 +328,7 @@ body[data-busy=transcribe] #goBtn,body[data-busy=draft] #fillBtn,body[data-busy=
 }
 @media (max-width:380px){.brand svg{display:none}}
 @media (pointer:coarse){
+  .tick{min-height:48px}
   .btn,.btn.sm,select,input[type=text],input[type=number],input[type=password],input[type=url],.seg3 button,.toast button{min-height:48px}
   input.doc-title,input.doc-lede{min-height:0}
   .seg .acts{position:static;display:none;grid-column:2;justify-self:start;opacity:1;pointer-events:auto}.seg:focus-within .acts{display:flex}

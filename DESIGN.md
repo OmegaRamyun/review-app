@@ -10,6 +10,7 @@ To bring another app in: keep every token name, keep type, shape and motion, and
 - **The glow** (magenta, pink, peach) means "working" and appears at no other time.
 - **AI text stays highlighted until a person checks it.** This is the one loud thing on the page.
 - **Words.** Plain verbs. A button says what happens. Nothing about file formats, keys or models unless the person opens Settings.
+- **The exported review page** uses the same colours and Literata. One column: title and verdict, then each section's text, clips and screenshots. Supporting quotes are folded away. No numbering, no decoration, no scripts.
 - **Text looks like text until you touch it.** Fields inside a document have no box until hover or focus.
 
 ---
@@ -52,7 +53,7 @@ Import → Transcribe → Scrub & point → Assemble → Publish
 1. **Import** — drop in the MKV recorded with the Review App OBS profile (`review-app/obs-profile/`). The app reads the file, shows duration/resolution, and lists the audio tracks. OBS doesn't embed source names, so the app must show a track picker with previews and remember the choice; Track layout from the profile: Track 1 = game/desktop audio, Track 2 = mic (mono). The app extracts the mic track with Mediabunny and sends a mono clip to Deepgram. No proxy, no FFmpeg: the low-res MKV plays directly (hardware decode), Mediabunny remuxes to MP4 on import only if the webview can't play the MKV as-is, and screenshots come from the video element.
 2. **Transcribe** — extract the mic track with Mediabunny (downmix to mono), send it to Deepgram, get back a timestamped transcript (word-level). Progress shown; transcript stored with the project.
 3. **Scrub & point** — video player + transcript side by side. Click a transcript line to jump the video to that moment. Pin a line as a review point: it lands in a bucket, with its timestamp, the quoted line, and an optional screenshot grabbed from the current frame.
-4. **Assemble** — segmented review editor. Points sit in their buckets; write/adjust the prose per segment; preview the HG101/GameFAQs-styled page.
+4. **Assemble** — segmented review editor. Points sit in their buckets; write/adjust the prose per segment; preview the page. (The retro look described below was replaced by the plain page above.)
 5. **Publish** — export the finished review to Cloudflare Pages via direct upload (wrangler `pages deploy` or the direct-upload API — upload files, done; no git objects needed); generate the paste-ready Itch comment (short summary + link). Auth: Cloudflare API token. Free plan has unlimited bandwidth and 500 deploys/month. Drafts stay local until published.
 
 ## Screens

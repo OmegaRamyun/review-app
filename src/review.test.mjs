@@ -73,7 +73,7 @@ test("applyDraft never overwrites the user's own prose", () => {
   assert.deepEqual(R.unreviewedDrafts(r, ["controls", "overview"]), ["overview"]);
 });
 
-test("page: escaped, numbered, draft-marked, no score in rapid mode", () => {
+test("page: escaped, plain headings, unchecked text marked, no score in rapid mode", () => {
   const pts = fixture();
   const review = R.emptyReview();
   review.score = "7/10";
@@ -81,41 +81,56 @@ test("page: escaped, numbered, draft-marked, no score in rapid mode", () => {
   review.sections.controls = { prose: "Para one.\n\nPara <two>.", draft: true };
   const input = { title: "Hookshot", mode: "full", review, points: pts, shotUrl: (n) => `shots/${n}`, date: "2026-11-08T20:00:00Z" };
   const full = R.renderPage(input);
-  assert.match(full, /\[01\]<\/span> Overview\/Hook/);
-  assert.match(full, /\[02\]<\/span> Controls/);
-  assert.match(full, /\[04\]<\/span> Final word/);
+  assert.match(full, /<h1>Hookshot<\/h1>\n<p class="lede">Play it<\/p>/);
+  assert.match(full, /<section id="overview" aria-label="Overview">/);
+  assert.match(full, /<h2>Controls<\/h2>/);
   assert.match(full, /Hook: &lt;grapple&gt; &amp; dash/);
   assert.doesNotMatch(full, /<grapple>/);
-  assert.match(full, /<p>Para one\.<\/p>\n<p>Para &lt;two&gt;\.<\/p>/);
-  assert.match(full, /class="prose draft"/);
+  assert.match(full, /<div class="unchecked"><p>Para one\.<\/p>\n<p>Para &lt;two&gt;\.<\/p><\/div>/);
   assert.match(full, /src="shots\/shot-p0001-1\.jpg"/);
-  assert.match(full, /class="score">7\/10/);
-  assert.doesNotMatch(full, /<script/i);
+  assert.match(full, /<dt>Score<\/dt><dd>7\/10/);
+  assert.match(full, /8 November 2026/);
+  assert.doesNotMatch(full, /<script|FIELD NOTES|<pre/i);
   const rapid = R.renderPage({ ...input, mode: "rapid" });
-  assert.doesNotMatch(rapid, /7\/10/);
-  assert.doesNotMatch(rapid, /Score/);
-  assert.match(rapid, /DEMO-DAY QUICK TAKE/);
+  assert.doesNotMatch(rapid, /7\/10|Score/);
+  assert.match(rapid, /Quick take/);
 });
 
-test("page omits empty FIELD NOTES box when a section has prose but no points", () => {
+test("moments fold away under written text and show when there is none", () => {
   const pts = emptyPoints();
-  newPoint(pts, { bucket: "controls", quote: "", time: 20, text: "Rebindable", screenshot: null, shot_time: null });
+  for (const bucket of ["controls", "camera"]) newPoint(pts, { bucket, quote: "", time: 20, text: "Rebindable", screenshot: null, shot_time: null });
   const review = R.emptyReview();
-  review.sections.camera = { prose: "Solid camera.", draft: false };
   review.sections.controls = { prose: "Tight.", draft: false };
+  review.sections.good = { prose: "Fun.", draft: false };
   const html = R.renderPage({ title: "Test", mode: "full", review, points: pts.points, shotUrl: () => null, date: "2026-12-01" });
-  const ctlSec = html.match(/<section id="s01">[\s\S]*?<\/section>/)?.[0] ?? "";
-  const camSec = html.match(/<section id="s02">[\s\S]*?<\/section>/)?.[0] ?? "";
-  assert.match(camSec, /Solid camera\./);
-  assert.doesNotMatch(camSec, /FIELD NOTES|class="notes"/);
-  assert.match(ctlSec, /FIELD NOTES/);
-  assert.match(ctlSec, /Rebindable/);
+  const sec = (id) => html.match(new RegExp(`<section id="${id}">[\\s\\S]*?</section>`))[0];
+  assert.match(sec("controls"), /<details><summary>1 moment from the recording<\/summary>/);
+  assert.match(sec("camera"), /Rebindable/); assert.doesNotMatch(sec("camera"), /<details/);
+  assert.doesNotMatch(sec("good"), /moment/);
 });
 
-test("ascii banner fits its box", () => {
-  const b = R.asciiBanner("The Extraordinarily Long Title Of A Game That Wraps", 30).split("\n");
-  assert.ok(b.every((l) => l.length === 30), b.join("\n"));
-  assert.equal(b[0], `+${"=".repeat(28)}+`);
+test("saved clips play in the section that talks about them", () => {
+  const pts = emptyPoints();
+  newPoint(pts, { bucket: "controls", quote: "", time: 100, text: "Jump", screenshot: null, shot_time: null });
+  const review = R.emptyReview();
+  review.sections.overview = { prose: "A platformer [1:40]. More [50:00, 51:00].", draft: false };
+  review.sections.controls = { prose: "Good jump [1:41].", draft: false };
+  review.sections.bad = { prose: "It ends [10:05].", draft: false };
+  const clip = (start, end, title) => ({ start, end, title, src: `clips/${start}.mp4`, poster: null, width: 1280, height: 720 });
+  const clips = [clip(600, 610, "The <end>"), clip(95, 105, "Jump"), clip(2000, 2010, "")];
+  assert.deepEqual(R.placeClips(clips, ["overview", "controls", "bad"], pts.points, review), ["bad", "controls", null]);
+  // The reviewer's own choice wins, also for a section that holds nothing else.
+  assert.deepEqual(R.placeClips([{ ...clips[0], bucket: "overview" }, { ...clips[1], bucket: "" }], ["overview", "controls"], pts.points, review), ["overview", null]);
+  assert.match(R.renderPage({ title: "T", mode: "full", review, points: [], shotUrl: () => null, clips: [{ ...clips[0], bucket: "audio" }], date: "" }), /<section id="audio">\n<h2>Sound<\/h2>\n<figure/);
+  const html = R.renderPage({ title: "T", mode: "full", review, points: pts.points, shotUrl: () => null, clips, date: "" });
+  const sec = (id) => html.match(new RegExp(`<section id="${id}"[\\s\\S]*?</section>`))[0];
+  assert.match(sec("controls"), /<figure id="clip-1"><video controls [^>]*src="clips\/95\.mp4"/);
+  assert.match(sec("bad"), /src="clips\/600\.mp4"[\s\S]*<figcaption>The &lt;end&gt;<\/figcaption>/);
+  assert.match(sec("clips"), /<h2>More clips<\/h2>[\s\S]*src="clips\/2000\.mp4"/);
+  // Times go: readers have no recording. One that a clip elsewhere shows becomes a link.
+  assert.match(sec("overview"), /A platformer \(<a href="#clip-1">watch the clip<\/a>\)\. More\./);
+  assert.match(sec("controls"), /<p>Good jump\.<\/p>/);
+  assert.equal(html.match(/<video/g).length, 3);
   assert.equal(R.fmtStamp(3725), "1:02:05");
   assert.equal(R.fmtStamp(75), "1:15");
 });

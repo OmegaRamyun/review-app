@@ -34,7 +34,7 @@
         <dt><kbd>1</kbd> to <kbd>4</kbd></dt><dd>Save the last few seconds as a clip</dd>
         <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Set where a clip starts and ends</dd>
         <dt><kbd>C</kbd></dt><dd>Save that clip</dd>
-        <dt><kbd>P</kbd></dt><dd>Add this moment to the review</dd>
+        <dt><kbd>P</kbd></dt><dd>Add a moment, screenshot or clip</dd>
         <dt><kbd>M</kbd></dt><dd>Leave a note for Claude here</dd>
       </dl>
     </div>
@@ -154,7 +154,7 @@
       <div class="ctl">
         <button id="playBtn" class="btn" type="button" aria-label="Play or pause" style="min-width:76px">Play</button>
         <span class="mono"><span id="tNow">0:00</span> / <span id="tTot">0:00</span></span>
-        <button id="pinBtn" class="btn sm" type="button" title="Add this moment to the review (P)">Add moment <kbd>P</kbd></button>
+        <button id="pinBtn" class="btn sm" type="button" title="Add a moment, screenshot or clip here (P)">Add to review <kbd>P</kbd></button>
         <div class="grow"></div>
         <label for="listen" class="lbl" id="listenLbl" hidden>Listen</label>
         <select id="listen" hidden><option value="mixed">Mixed</option><option value="game">Game</option><option value="voice">Voice</option></select>
@@ -197,7 +197,6 @@
         </div>
         <div id="fixBox" class="fixbox" hidden></div>
         <div id="gameRow" class="row small" hidden><span id="gameTxt" class="grow"></span><button id="gameHide" class="btn sm" type="button">Hide them</button></div>
-        <div class="row small"><label for="pinTo" class="lbl">Add lines to</label><select id="pinTo" style="width:auto;flex:1 1 160px"></select></div>
         <div id="segList" class="scroller"></div>
         <div class="muted small">Click a time to jump there. Double-click text to fix it.</div>
       </div>
@@ -225,11 +224,12 @@
           <label class="sr" for="addSec">Add a section</label><select id="addSec"></select>
           <div id="exportCard">
             <h3>Share it</h3>
+            <p id="exportClips" class="muted small"></p>
             <div class="row" style="margin-top:6px">
               <button id="pvBtn" class="btn" type="button">Preview</button>
               <button id="dlHtml" class="btn primary" type="button">Web page (.html)</button>
               <button id="dlMd" class="btn" type="button">Text (.md)</button>
-              <button id="dlZip" class="btn" type="button">Page with screenshots (.zip)</button>
+              <button id="dlZip" class="btn" type="button">Website folder (.zip)</button>
             </div>
             <div class="row" style="margin-top:6px">
               <button id="cpItch" class="btn" type="button">Copy as an itch.io comment</button>
@@ -275,7 +275,7 @@
   <div id="preview" class="drawer" hidden>
     <div class="drawerPanel wide" role="dialog" aria-modal="true" aria-label="Review page preview">
       <div class="row"><h2>Preview</h2><div class="grow"></div><button id="pvClose" class="btn" type="button">Close</button></div>
-      <iframe id="pvFrame" title="Review page preview" sandbox=""></iframe>
+      <iframe id="pvFrame" title="Review page preview" sandbox="allow-same-origin"></iframe>
     </div>
   </div>
 

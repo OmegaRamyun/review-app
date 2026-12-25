@@ -2,7 +2,7 @@
 // comment generator. No DOM, no Tauri, so `node --test` can exercise it (see
 // publish.test.mjs). Nothing here posts anything anywhere.
 import type { Mode, Point } from "./points";
-import { asciiBanner, esc, PAGE_CSS, pointsIn, type ReviewFile } from "./review";
+import { esc, longDate, pageHead, pointsIn, type ReviewFile } from "./review";
 
 /** One published/exported review on the local site (`site/reviews.json`). */
 export interface SiteEntry {
@@ -45,20 +45,15 @@ export function upsertEntry(entries: readonly SiteEntry[], entry: SiteEntry): Si
     .sort((a, b) => b.date.localeCompare(a.date) || a.slug.localeCompare(b.slug));
 }
 
-/** The site's front page: a plain list of every review, same house style as the review pages. */
-export function renderIndex(entries: readonly SiteEntry[]): string {
+/** The site's front page: a plain list of every review, same look as the review pages. */
+export function renderIndex(entries: readonly SiteEntry[], font?: string): string {
   const rows = entries.map((e) =>
-    `<li><a href="${esc(e.slug)}/">${esc(e.title || "Untitled")}</a> <span class="mono">· ${esc(e.date.slice(0, 10))} · ${e.mode === "rapid" ? "quick take" : "full review"}</span></li>`);
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Reviews</title><style>${PAGE_CSS}
-ul.reviews{list-style:square;padding-left:1.4rem}ul.reviews li{margin:.35rem 0}</style></head>
+    `<li><a href="${esc(e.slug)}/">${esc(e.title || "Untitled")}</a><br>${esc([longDate(e.date), e.mode === "rapid" ? "quick take" : ""].filter(Boolean).join(", "))}</li>`);
+  return `${pageHead("Reviews", font)}
 <body>
-<pre class="banner" aria-label="Reviews">${esc(asciiBanner("Reviews"))}</pre>
-<p class="kicker mono">${entries.length} review${entries.length === 1 ? "" : "s"} · newest first</p>
-${rows.length ? `<ul class="reviews">\n${rows.join("\n")}\n</ul>` : '<p class="mono">(nothing here yet)</p>'}
-<div class="badges" aria-hidden="true"><span class="badge">hand<br>written</span><span class="badge b2">local<br>first</span><span class="badge b3">best viewed<br>any browser</span></div>
-<footer>hand-assembled with Aggy Exegesis</footer>
+<header><div><h1>Reviews</h1></div></header>
+<main>${rows.length ? `<ul class="moments">\n${rows.join("\n")}\n</ul>` : "<p>Nothing here yet.</p>"}</main>
+<footer>Made with Aggy Exegesis</footer>
 </body></html>`;
 }
 

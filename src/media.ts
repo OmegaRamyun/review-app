@@ -5,7 +5,7 @@ import {
   ALL_FORMATS, BlobSource, BufferTarget, CanvasSink, Conversion, Input, Mp4OutputFormat, OggOutputFormat, Output, Quality,
   WavOutputFormat, WebMOutputFormat, canEncodeAudio, canEncodeVideo, type VideoSample,
 } from "mediabunny";
-import { AUDIO_KBPS, FPS, MAX_RETRIES, layout, outlineColor, retryKbps, type ClipJob } from "./clip";
+import { AUDIO_KBPS, FPS, MAX_RETRIES, PAGE_CLIP_MAX, layout, outlineColor, pageJob, retryKbps, type ClipJob } from "./clip";
 
 export interface TrackMeta { n: number; name: string | null; codec: string | null; ch: number; lang: string }
 export interface Probe { duration: number; width: number; height: number; tracks: TrackMeta[] }
@@ -198,7 +198,7 @@ export interface ClipResult { bytes: ArrayBuffer; attempts: number; kbps: number
 /**
  * One Compression Protocol output (Discord / 4chan / Socials shape) over the
  * range: frames composited on a canvas (Fit / Fill / Gradient), one AAC 128k
- * game-audio track (or none), capped outputs retried at a lower bitrate.
+ * game-audio track (Opus in WebM, or none), capped outputs retried at a lower bitrate.
  */
 export async function encodeClip(
   file: Blob, job: ClipJob, range: { start: number; end: number }, src: { width: number; height: number },
@@ -209,8 +209,9 @@ export async function encodeClip(
   if (!(await canEncodeVideo(job.codec, { width: tw, height: th, bitrate: job.kbps * 1000, frameRate: FPS })))
     throw new Error(`This browser can't encode ${codecLabel} video at ${tw}×${th}. Try Chrome or Edge on Windows/macOS, or use "Original (lossless)".`);
   const wantAudio = job.audio && audioTrack !== null;
-  if (wantAudio && !(await canEncodeAudio("aac", { numberOfChannels: 2, sampleRate: 48000, bitrate: AUDIO_KBPS * 1000 })))
-    throw new Error("This browser can't encode AAC audio. Try Chrome or Edge on Windows/macOS.");
+  const audioCodec = job.ext === "webm" ? "opus" : "aac";
+  if (wantAudio && !(await canEncodeAudio(audioCodec, { numberOfChannels: 2, sampleRate: 48000, bitrate: AUDIO_KBPS * 1000 })))
+    throw new Error("This browser can't encode the sound. Try Chrome or Edge on Windows/macOS.");
 
   const canvas = new OffscreenCanvas(tw, th);
   const ctx = canvas.getContext("2d");
@@ -252,7 +253,7 @@ export async function encodeClip(
           process, processedWidth: tw, processedHeight: th,
         },
         audio: (t) => wantAudio && t.number === audioTrack
-          ? { codec: "aac" as const, numberOfChannels: 2, quality: new Quality({ bitrate: AUDIO_KBPS * 1000, bitrateMode: "constant" }) }
+          ? { codec: audioCodec as "aac" | "opus", numberOfChannels: 2, quality: new Quality({ bitrate: AUDIO_KBPS * 1000, bitrateMode: "constant" }) }
           : { discard: true },
       });
       await runConv(conv, undefined, onProgress ? (p) => onProgress(p, attempt) : undefined);
@@ -265,4 +266,40 @@ export async function encodeClip(
       input.dispose();
     }
   }
+}
+
+/** A clip as the review page plays it. */
+export interface PageCopy { video: Blob; poster: Blob | null; width: number; height: number }
+
+/**
+ * Turn a saved clip into one that suits a web page: used as it is when it is small and every
+ * browser plays its format, else re-encoded (H.264, or VP9 where the browser can't make H.264).
+ */
+export async function pageCopy(saved: Blob): Promise<PageCopy> {
+  const input = openInput(saved);
+  let width = 0, height = 0, duration = 0, codec: string | null = null, sound = false, poster: Blob | null = null;
+  try {
+    const v = await input.getPrimaryVideoTrack();
+    if (!v) throw new Error("this clip has no picture");
+    [width, height, duration, codec] = await Promise.all([v.getDisplayWidth(), v.getDisplayHeight(), input.computeDuration(), v.getCodec()]);
+    sound = !!(await input.getPrimaryAudioTrack());
+    try {
+      const w = await new CanvasSink(v, { width: Math.min(960, width), poolSize: 0 }).getCanvas(duration * 0.25);
+      if (w) poster = await toJpeg(w.canvas);
+    } catch { /* the page shows the first frame instead */ }
+  } finally {
+    input.dispose();
+  }
+  const plays = codec === "avc" || codec === "vp8" || codec === "vp9";
+  if (plays && saved.size <= PAGE_CLIP_MAX) return { video: saved, poster, width, height };
+  let last: unknown;
+  for (const c of ["avc", "vp9"] as const) {
+    try {
+      const job = pageJob(duration, width, height, c);
+      const r = await encodeClip(saved, job, { start: 0, end: duration }, { width, height }, sound ? 1 : null, ["#000000", "#000000"]);
+      return { video: new Blob([r.bytes], { type: c === "avc" ? "video/mp4" : "video/webm" }), poster, width: job.width, height: job.height };
+    } catch (e) { last = e; }
+  }
+  if (plays && saved.size <= PAGE_CLIP_MAX * 5) return { video: saved, poster, width, height };
+  throw last;
 }

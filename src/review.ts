@@ -59,8 +59,9 @@ export function parseReview(json: string | null): ReviewFile {
 const ORDER = [...FULL_BUCKETS, ...RAPID_BUCKETS].map((b) => b.id);
 
 /** Buckets that get a section: those with points, current mode's order first, then any other-mode buckets. */
-export function sectionBuckets(mode: Mode, points: readonly Point[], review?: Pick<ReviewFile, "sections"> | null): string[] {
+export function sectionBuckets(mode: Mode, points: readonly Point[], review?: Pick<ReviewFile, "sections"> | null, clips: readonly { bucket?: string }[] = []): string[] {
   const used = new Set(points.map((p) => p.bucket));
+  for (const c of clips) if (c.bucket) used.add(c.bucket);
   if (review) for (const [b, s] of Object.entries(review.sections)) if (s.prose.trim()) used.add(b);
   const mine = bucketsFor(mode).map((b) => b.id).filter((id) => used.has(id));
   const rest = [...used].filter((id) => !mine.includes(id))
@@ -162,18 +163,35 @@ export function applyDraft(review: ReviewFile, drafted: Record<string, string>):
   return { filled, kept };
 }
 
-// ---------- styled page ----------
+// ---------- the page readers see ----------
+
+/** A saved clip, ready to play in the page. */
+export interface PageClip {
+  start: number;
+  end: number;
+  title: string;
+  /** Section the reviewer chose; "" = the end of the page. Unset = the section that talks about that moment. */
+  bucket?: string;
+  src: string;
+  poster?: string | null;
+  width: number;
+  height: number;
+}
 
 export interface PageInput {
   title: string;
   mode: Mode;
   review: ReviewFile;
   points: readonly Point[];
-  /** Screenshot file name → URL (blob URL in the preview, relative path on export). */
+  /** Screenshot file name → URL (blob URL in the preview, data URL or relative path on export). */
   shotUrl: (name: string) => string | null;
+  clips?: readonly PageClip[];
   /** True when a point quotes the game rather than the reviewer. */
   fromGame?: (p: Point) => boolean;
-  /** ISO date shown in the footer. */
+  /** Reading font as a URL; without it the page uses the reader's own serif font. */
+  font?: string;
+  event?: string;
+  /** ISO date of the review. */
   date: string;
 }
 
@@ -181,120 +199,151 @@ export function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-function paragraphs(prose: string): string {
-  return prose.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
-    .map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("\n");
+/** Plain headings for readers. The app's own labels are for sorting. */
+const HEADINGS: Record<string, string> = {
+  overview: "Overview", feel: "Game feel", systems: "Gameplay", level: "Level design and pacing", graphics: "Graphics", audio: "Sound",
+  story: "Story and writing", technical: "Performance", value: "Length and value", good: "The good", bad: "The bad", ugly: "The ugly",
+  feedback: "Feedback", questions: "Open questions", "rapid-feel": "Feel",
+};
+export const pageHeading = (b: string) => HEADINGS[b] ?? bucketLabel(b).replace(/ \(rapid\)$/, "");
+
+const INTRO = ["overview", "rapid-overview"];
+const CLOCK = String.raw`(?:\d{1,2}:)?\d{1,2}:\d{2}`;
+/** `[16:09]`, `[1:05:42, 1:06:10]`, `[2:10-2:30]`, with the space before it. */
+const STAMPS = new RegExp(String.raw`[ \t]*\[(${CLOCK}(?:\s*[,;–-]\s*${CLOCK})*)\]`, "g");
+const secs = (c: string) => c.split(":").reduce((a, n) => a * 60 + Number(n), 0);
+const stampsIn = (text: string) => [...text.matchAll(STAMPS)].flatMap((m) => m[1].match(new RegExp(CLOCK, "g"))!.map(secs));
+
+/** Seconds between a time and a clip; 0 when the clip shows it (with a little slack at the ends). */
+const gap = (c: { start: number; end: number }, t: number) => Math.max(0, c.start - 3 - t, t - c.end - 3);
+
+/** The section each clip belongs to: the one that talks about that moment. null = no section does. */
+export function placeClips(clips: readonly { start: number; end: number; bucket?: string }[], buckets: readonly string[], points: readonly Point[], review: Pick<ReviewFile, "sections">): (string | null)[] {
+  const times = buckets.map((b) => [...points.filter((p) => p.bucket === b).map((p) => p.time), ...stampsIn(review.sections[b]?.prose ?? "")]);
+  return clips.map((c) => {
+    if (c.bucket === "" || (c.bucket && buckets.includes(c.bucket))) return c.bucket || null;
+    let best: string | null = null, bestGap = 20, bestHits = 0;
+    buckets.forEach((b, i) => {
+      if (!times[i].length) return;
+      const g = Math.min(...times[i].map((t) => gap(c, t))), hits = times[i].filter((t) => gap(c, t) === 0).length;
+      const better = g < bestGap || (g === bestGap && (hits > bestHits || (hits === bestHits && best !== null && INTRO.includes(best))));
+      if (better) { best = b; bestGap = g; bestHits = hits; }
+    });
+    return best;
+  });
 }
 
-/** ASCII title banner, GameFAQs-header style. Long titles wrap inside the box. */
-export function asciiBanner(title: string, width = 44): string {
-  const inner = width - 4;
-  const words = (title.trim() || "UNTITLED").toUpperCase().split(/\s+/);
-  const rows: string[] = [];
-  let row = "";
-  for (let w of words) {
-    while (w.length > inner) {
-      if (row) rows.push(row), (row = "");
-      rows.push(w.slice(0, inner));
-      w = w.slice(inner);
-    }
-    if (!w) continue;
-    if (row && row.length + 1 + w.length > inner) rows.push(row), (row = "");
-    row = row ? `${row} ${w}` : w;
-  }
-  if (row) rows.push(row);
-  const bar = `+${"=".repeat(width - 2)}+`;
-  return [bar, ...rows.map((r) => `| ${r.padEnd(inner)} |`), bar].join("\n");
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+export function longDate(iso: string): string {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m && MONTHS[+m[2] - 1] ? `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}` : "";
 }
-
-const two = (n: number) => String(n).padStart(2, "0");
-
-// 8×8 two-tone checker as a data-URI tile, crisp-edged (pixel touch, no image files).
-const TILE = "data:image/svg+xml," + encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" shape-rendering="crispEdges">' +
-  '<rect width="8" height="8" fill="#1d2b53"/><rect width="4" height="4" fill="#22325f"/>' +
-  '<rect x="4" y="4" width="4" height="4" fill="#22325f"/><rect x="3" y="3" width="1" height="1" fill="#2c3f75"/></svg>',
-);
 
 export const PAGE_CSS = `
-html{background:#1d2b53 url("${TILE}") repeat;image-rendering:pixelated}
-body{max-width:46rem;margin:1.5rem auto;padding:1.2rem 1.6rem;background:#fdf6e3;color:#1b1b1b;
- font:17px/1.6 Georgia,"Times New Roman",serif;border:3px double #1b1b1b;box-shadow:6px 6px 0 #000}
-pre.banner{font:bold 14px/1.25 "Courier New",Courier,monospace;margin:0 0 .4rem;white-space:pre;overflow-x:auto;color:#7e2553}
-.mono,h2,nav,.badge,.note time,.verdict dt,footer{font-family:"Courier New",Courier,monospace}
-.kicker{margin:.2rem 0 1rem;font-size:.95rem}
-nav{border:1px dashed #1b1b1b;padding:.5rem .9rem;margin:1rem 0;background:#fff}
-nav b{display:block}nav ol{margin:.3rem 0 0;padding-left:0;list-style:none}nav a{color:#0b5fa5}
-h2{font-size:1.05rem;margin:2rem 0 .3rem;padding:.25rem .5rem;background:#1b1b1b;color:#ffec27;letter-spacing:.05em;text-transform:uppercase}
-h2 .num{color:#ff77a8}
-.rule{font:13px/1 "Courier New",monospace;color:#888;overflow:hidden;white-space:nowrap;margin:0 0 .6rem}
-a{color:#008751}
-.notes{margin:.8rem 0;padding:.4rem .8rem;border-left:4px solid #83769c;background:#f3ead2;font-size:.92rem}
-.notes b{font-family:"Courier New",monospace;font-size:.8rem;letter-spacing:.08em}
-.note{margin:.35rem 0}.note time{color:#7e2553;font-size:.85rem}.note q{color:#555;font-style:italic}
-figure{margin:.5rem 0}figure img{max-width:100%;border:2px solid #1b1b1b;image-rendering:auto}
-figcaption{font:12px "Courier New",monospace;color:#555}
-.verdict{margin:2rem 0 1rem;border:3px solid #1b1b1b;background:#fff;padding:.6rem 1rem}
-.verdict h2{margin-top:0}.verdict dl{margin:0}.verdict dt{font-weight:bold;font-size:.85rem;text-transform:uppercase;margin-top:.4rem}.verdict dd{margin:0 0 .2rem}
-.score{font:bold 2rem "Courier New",monospace;color:#7e2553}
-.draft{outline:3px dashed #ff004d;outline-offset:4px;position:relative}
-.draft::before{content:"AI DRAFT - NOT REVIEWED";display:table;font:bold 11px "Courier New",monospace;background:#ff004d;color:#fff;padding:1px 6px;margin-bottom:.3rem}
-.badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:1.4rem}
-.badge{display:inline-flex;align-items:center;justify-content:center;width:88px;height:31px;box-sizing:border-box;border:2px outset #c2c3c7;
- background:#000;color:#00e436;font-size:9px;line-height:1.05;text-align:center;text-transform:uppercase;font-weight:bold}
-.badge.b2{background:#7e2553;color:#ffec27}.badge.b3{background:#c2c3c7;color:#1d2b53}
-footer{margin-top:.8rem;font-size:.75rem;color:#555;border-top:1px dashed #888;padding-top:.4rem}
+:root{color-scheme:light dark;--bg:#fff8f8;--ink:#22191b;--soft:#524347;--line:#d7c1c6;--accent:#a2195a;--top:#ffd9e3;--top-ink:#3e001d;--unchecked:#ffe1ea}
+@media (prefers-color-scheme:dark){:root{--bg:#191113;--ink:#f1dfe2;--soft:#d7c1c6;--line:#524347;--accent:#ffb0cb;--top:#5f1134;--top-ink:#ffd9e3;--unchecked:#3f2430}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:1.1875rem/1.65 Literata,Georgia,"Noto Serif",serif;overflow-wrap:break-word;-webkit-text-size-adjust:100%}
+header>div,main,footer{max-width:43rem;margin:0 auto;padding-inline:1.25rem}
+header{background:var(--top);color:var(--top-ink)}
+header>div{padding-block:clamp(2.5rem,9vw,5rem) clamp(2rem,6vw,3rem)}
+h1{font-size:clamp(2.25rem,8vw,3.75rem);line-height:1.08;font-weight:650;letter-spacing:-.02em;margin:0;text-wrap:balance}
+.lede{font-size:1.375rem;line-height:1.45;margin:1rem 0 0}
+dl{display:flex;flex-wrap:wrap;gap:1rem 2.5rem;margin:1.75rem 0 0}
+dt{font-size:1rem;line-height:1.4;opacity:.85}dd{margin:0;font-weight:650}
+main{padding-block:2.5rem 1rem}
+section{scroll-margin-top:1rem}
+section+section{margin-top:3.25rem}
+h2{font-size:1.75rem;line-height:1.2;font-weight:650;letter-spacing:-.01em;margin:0 0 .75rem;text-wrap:balance}
+p{margin:0 0 1.1em}
+a{color:var(--accent);text-underline-offset:.15em}
+figure{margin:1.75rem 0;scroll-margin-top:1rem}
+video,img{display:block;width:100%;height:auto;max-height:80vh;border-radius:12px;object-fit:contain}
+video{background:#000}
+figcaption{font-size:1rem;line-height:1.5;color:var(--soft);margin-top:.6rem}
+details{margin:1.25rem 0;font-size:1.0625rem}
+summary{cursor:pointer;color:var(--accent);padding:.6rem 0;width:fit-content}
+summary:focus-visible,a:focus-visible,video:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:4px}
+.toc{margin:0 0 2.25rem}
+ul{list-style:none;margin:0;padding:0}
+.toc a{display:block;padding:.45rem 0}
+.moments li{padding:.75rem 0;border-top:1px solid var(--line)}
+.moments q{display:block;color:var(--soft);font-style:italic}
+.unchecked{background:var(--unchecked);border-radius:12px;padding:.75rem 1rem;margin-inline:-1rem}
+.unchecked>:last-child{margin-bottom:0}
+footer{padding-block:2rem 3rem;font-size:1rem;color:var(--soft)}
+@media (min-width:46rem){.toc ul{columns:2;column-gap:2rem}}
 `;
 
-/** The whole styled review page as one self-contained HTML document (no scripts). */
-export function renderPage(input: PageInput): string {
-  const { review, mode } = input;
-  const buckets = sectionBuckets(mode, input.points, review);
-  const title = input.title.trim() || "Untitled";
-  const showScore = mode === "full" && review.score.trim() !== "";
-  const drafts = unreviewedDrafts(review, buckets, input.points);
-
-  const toc = buckets.map((b, i) => `<li><a href="#s${two(i + 1)}">${two(i + 1)}. ${esc(bucketLabel(b))}</a></li>`);
-  toc.push(`<li><a href="#verdict">${two(buckets.length + 1)}. Final word</a></li>`);
-
-  const sections = buckets.map((b, i) => {
-    const s = review.sections[b];
-    const label = bucketLabel(b).replace(/ \(rapid\)$/, "");
-    const notes = pointsIn(input.points, b).map((p) => {
-      const url = p.screenshot ? input.shotUrl(p.screenshot) : null;
-      const fig = url ? `<figure><img src="${esc(url)}" alt="${esc(label)} screenshot at ${fmtStamp(p.shot_time ?? p.time)}" loading="lazy"><figcaption>[${fmtStamp(p.shot_time ?? p.time)}]</figcaption></figure>` : "";
-      const said = p.quote.trim() ? `${input.fromGame?.(p) ? " From the game:" : ""} <q>${esc(p.quote.trim())}</q>` : "";
-      return `<div class="note"><time>[${fmtStamp(p.time)}]</time> ${esc(p.text.trim())}${said}${fig}</div>`;
-    }).join("\n");
-    const prose = s?.prose.trim() ? `<div class="prose${s.draft ? " draft" : ""}">${paragraphs(s.prose)}</div>` : "";
-    const notesHtml = notes ? `\n<div class="notes"><b>FIELD NOTES</b>\n${notes}\n</div>` : "";
-    return `<section id="s${two(i + 1)}">
-<h2><span class="num">[${two(i + 1)}]</span> ${esc(label)}</h2>
-<div class="rule" aria-hidden="true">${"=-".repeat(40)}</div>
-${prose}${notesHtml}
-</section>`;
-  }).join("\n");
-
-  const verdictRows = [
-    review.verdict.trim() ? `<dt>Verdict</dt><dd>${esc(review.verdict.trim())}</dd>` : "",
-    review.who_for.trim() ? `<dt>Who it's for</dt><dd>${esc(review.who_for.trim())}</dd>` : "",
-    showScore ? `<dt>Score</dt><dd class="score">${esc(review.score.trim())}</dd>` : "",
-  ].join("");
-
+export function pageHead(title: string, font?: string): string {
+  const face = font ? `@font-face{font-family:Literata;src:url("${esc(font)}") format("woff2");font-weight:200 900;font-display:swap}` : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} — review</title><style>${PAGE_CSS}</style></head>
+<title>${esc(title)}</title><style>${face}${PAGE_CSS}</style></head>`;
+}
+
+/** The whole review as one self-contained HTML page (no scripts). */
+export function renderPage(input: PageInput): string {
+  const { review, mode } = input;
+  const buckets = sectionBuckets(mode, input.points, review, input.clips);
+  const title = input.title.trim() || "Untitled";
+  const drafts = unreviewedDrafts(review, buckets, input.points);
+  const clips = [...(input.clips ?? [])].sort((a, b) => a.start - b.start);
+  const home = placeClips(clips, buckets, input.points, review);
+
+  const clipFigure = (i: number) => {
+    const c = clips[i];
+    return `<figure id="clip-${i + 1}"><video controls playsinline preload="metadata" width="${c.width}" height="${c.height}"${c.poster ? ` poster="${esc(c.poster)}"` : ""} src="${esc(c.src)}"${c.title.trim() ? ` aria-label="${esc(c.title.trim())}"` : ""}>Your browser can't play this clip.</video>${c.title.trim() ? `<figcaption>${esc(c.title.trim())}</figcaption>` : ""}</figure>`;
+  };
+  // Readers don't have the recording, so a bare time means nothing to them. Link the ones a clip elsewhere on the page shows.
+  const prose = (b: string, text: string) => text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).map((p) => {
+    let out = "", at = 0;
+    for (const m of p.matchAll(STAMPS)) {
+      const ts = stampsIn(m[0]), i = clips.findIndex((c, n) => home[n] !== b && ts.some((t) => gap(c, t) === 0));
+      out += esc(p.slice(at, m.index)) + (i >= 0 ? ` (<a href="#clip-${i + 1}">watch the clip</a>)` : "");
+      at = m.index + m[0].length;
+    }
+    return `<p>${(out + esc(p.slice(at))).trim().replace(/\n/g, "<br>")}</p>`;
+  }).join("\n");
+
+  const sections = buckets.map((b) => {
+    const s = review.sections[b], text = s?.prose.trim() ? prose(b, s.prose) : "";
+    const pts = pointsIn(input.points, b);
+    const shots = pts.map((p) => {
+      const url = p.screenshot ? input.shotUrl(p.screenshot) : null;
+      return url ? `<figure><img src="${esc(url)}" alt="${esc(p.text.trim() || `Screenshot of ${title}`)}" loading="lazy">${p.text.trim() ? `<figcaption>${esc(p.text.trim())}</figcaption>` : ""}</figure>` : "";
+    }).filter(Boolean);
+    // A screenshot already carries its note as the caption.
+    const items = pts.filter((p) => (p.text.trim() && !(p.screenshot && input.shotUrl(p.screenshot))) || p.quote.trim()).map((p) =>
+      `<li>${esc(p.text.trim())}${p.quote.trim() ? ` <q>${esc(p.quote.trim())}</q>${input.fromGame?.(p) ? " (from the game)" : ""}` : ""}</li>`);
+    const list = items.length ? `<ul class="moments">\n${items.join("\n")}\n</ul>` : "";
+    // Written sections keep their moments folded away. A section with no writing shows them.
+    const moments = !list ? "" : text ? `<details><summary>${items.length} moment${items.length === 1 ? "" : "s"} from the recording</summary>${list}</details>` : list;
+    const media = clips.map((_, i) => (home[i] === b ? clipFigure(i) : "")).filter(Boolean);
+    const unchecked = drafts.includes(b);
+    return `<section id="${esc(b)}"${INTRO.includes(b) ? ` aria-label="${esc(pageHeading(b))}"` : ""}>
+${[INTRO.includes(b) ? "" : `<h2>${esc(pageHeading(b))}</h2>`, text && unchecked ? `<div class="unchecked">${text}</div>` : text, ...media, ...shots, moments].filter(Boolean).join("\n")}
+</section>`;
+  });
+  const loose = clips.map((_, i) => (home[i] === null ? clipFigure(i) : "")).filter(Boolean);
+  if (loose.length) sections.push(`<section id="clips">\n<h2>${loose.length === clips.length ? "Clips" : "More clips"}</h2>\n${loose.join("\n")}\n</section>`);
+
+  const jump = [...buckets.filter((b) => !INTRO.includes(b)).map((b) => [b, pageHeading(b)]), ...(loose.length ? [["clips", loose.length === clips.length ? "Clips" : "More clips"]] : [])];
+  const facts = [
+    mode === "full" && review.score.trim() ? ["Score", review.score.trim()] : null,
+    review.who_for.trim() ? ["Who it's for", review.who_for.trim()] : null,
+    input.event?.trim() ? ["Played at", input.event.trim()] : null,
+    longDate(input.date) ? [mode === "rapid" ? "Quick take" : "Reviewed", longDate(input.date)] : null,
+  ].filter((f): f is string[] => !!f);
+
+  return `${pageHead(`${title} review`, input.font)}
 <body>
-<pre class="banner" aria-label="${esc(title)}">${esc(asciiBanner(title))}</pre>
-<p class="kicker mono">${mode === "rapid" ? "DEMO-DAY QUICK TAKE" : "FULL REVIEW"} · ${esc(input.date.slice(0, 10))}${review.who_for.trim() ? ` · for ${esc(review.who_for.trim())}` : ""}</p>
-${drafts.length ? `<p class="draft">${drafts.length} section${drafts.length === 1 ? "" : "s"} below still hold${drafts.length === 1 ? "s" : ""} unreviewed AI draft text.</p>` : ""}
-<nav><b>CONTENTS</b><ol>${toc.join("")}</ol></nav>
-${sections || '<p class="mono">(Nothing written yet.)</p>'}
-<section id="verdict" class="verdict">
-<h2><span class="num">[${two(buckets.length + 1)}]</span> Final word</h2>
-${verdictRows ? `<dl>${verdictRows}</dl>` : '<p class="mono">(verdict not written yet)</p>'}
-</section>
-<div class="badges" aria-hidden="true"><span class="badge">hand<br>written</span><span class="badge b2">local<br>first</span><span class="badge b3">best viewed<br>any browser</span></div>
-<footer>hand-assembled with Aggy Exegesis · ${esc(input.date.slice(0, 10))}</footer>
+<header><div>
+<h1>${esc(title)}</h1>
+${review.verdict.trim() ? `<p class="lede">${esc(review.verdict.trim())}</p>\n` : ""}${facts.length ? `<dl>${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>\n` : ""}</div></header>
+<main>
+${drafts.length ? `<p class="unchecked">Not finished: ${drafts.length === 1 ? "1 section still needs" : `${drafts.length} sections still need`} your check.</p>\n` : ""}${jump.length > 4 ? `<details class="toc"><summary>Jump to a section</summary><ul>${jump.map(([id, t]) => `<li><a href="#${esc(id)}">${esc(t)}</a></li>`).join("")}</ul></details>\n` : ""}${sections.join("\n") || "<p>Nothing written yet.</p>"}
+</main>
+<footer>Made with Aggy Exegesis</footer>
 </body></html>`;
 }
