@@ -193,6 +193,9 @@ export interface PageInput {
   event?: string;
   /** ISO date of the review. */
   date: string;
+  /** For a website that collects pages: which review this is, and when this copy was made. */
+  slug?: string;
+  saved?: string;
 }
 
 export function esc(s: string): string {
@@ -275,11 +278,12 @@ footer{padding-block:2rem 3rem;font-size:1rem;color:var(--soft)}
 @media (min-width:46rem){.toc ul{columns:2;column-gap:2rem}}
 `;
 
-export function pageHead(title: string, font?: string): string {
+export function pageHead(title: string, font?: string, about: Record<string, string | undefined> = {}): string {
+  const meta = Object.entries(about).map(([k, v]) => (v ? `<meta name="aggy:${k}" content="${esc(v)}">` : "")).join("");
   const face = font ? `@font-face{font-family:Literata;src:url("${esc(font)}") format("woff2");font-weight:200 900;font-display:swap}` : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title><style>${face}${PAGE_CSS}</style></head>`;
+<title>${esc(title)}</title>${meta}<style>${face}${PAGE_CSS}</style></head>`;
 }
 
 /** The whole review as one self-contained HTML page (no scripts). */
@@ -336,7 +340,7 @@ ${[INTRO.includes(b) ? "" : `<h2>${esc(pageHeading(b))}</h2>`, text && unchecked
     longDate(input.date) ? [mode === "rapid" ? "Quick take" : "Reviewed", longDate(input.date)] : null,
   ].filter((f): f is string[] => !!f);
 
-  return `${pageHead(`${title} review`, input.font)}
+  return `${pageHead(`${title} review`, input.font, { slug: input.slug, date: input.date, saved: input.saved })}
 <body>
 <header><div>
 <h1>${esc(title)}</h1>

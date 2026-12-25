@@ -275,7 +275,7 @@ export interface PageCopy { video: Blob; poster: Blob | null; width: number; hei
  * Turn a saved clip into one that suits a web page: used as it is when it is small and every
  * browser plays its format, else re-encoded (H.264, or VP9 where the browser can't make H.264).
  */
-export async function pageCopy(saved: Blob): Promise<PageCopy> {
+export async function pageCopy(saved: Blob, max = PAGE_CLIP_MAX): Promise<PageCopy> {
   const input = openInput(saved);
   let width = 0, height = 0, duration = 0, codec: string | null = null, sound = false, poster: Blob | null = null;
   try {
@@ -291,11 +291,11 @@ export async function pageCopy(saved: Blob): Promise<PageCopy> {
     input.dispose();
   }
   const plays = codec === "avc" || codec === "vp8" || codec === "vp9";
-  if (plays && saved.size <= PAGE_CLIP_MAX) return { video: saved, poster, width, height };
+  if (plays && saved.size <= max) return { video: saved, poster, width, height };
   let last: unknown;
   for (const c of ["avc", "vp9"] as const) {
     try {
-      const job = pageJob(duration, width, height, c);
+      const job = pageJob(duration, width, height, c, max);
       const r = await encodeClip(saved, job, { start: 0, end: duration }, { width, height }, sound ? 1 : null, ["#000000", "#000000"]);
       return { video: new Blob([r.bytes], { type: c === "avc" ? "video/mp4" : "video/webm" }), poster, width: job.width, height: job.height };
     } catch (e) { last = e; }

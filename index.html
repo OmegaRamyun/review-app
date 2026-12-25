@@ -227,6 +227,7 @@
             <p id="exportClips" class="muted small"></p>
             <div class="row" style="margin-top:6px">
               <button id="pvBtn" class="btn" type="button">Preview</button>
+              <button id="upPages" class="btn primary" type="button" hidden>Upload to GitHub Pages</button>
               <button id="dlHtml" class="btn primary" type="button">Web page (.html)</button>
               <button id="dlMd" class="btn" type="button">Text (.md)</button>
               <button id="dlZip" class="btn" type="button">Website folder (.zip)</button>
@@ -235,6 +236,7 @@
               <button id="cpItch" class="btn" type="button">Copy as an itch.io comment</button>
               <button id="cpMd" class="btn" type="button">Copy as text</button>
             </div>
+            <div id="upInfo" class="upinfo" role="status" hidden></div>
             <div id="exportWhy" class="why" hidden></div>
           </div>
         </div>
@@ -289,6 +291,7 @@
         <div class="field" id="rowRKey"><label for="sRKey">API key <a id="rKeyLink" target="_blank" rel="noopener" hidden>Get a key</a></label>
           <div class="row" style="flex-wrap:nowrap"><input id="sRKey" type="password" autocomplete="off" spellcheck="false"><button id="sRKeyShow" class="btn sm" type="button" aria-pressed="false">Show</button></div></div>
         <div class="field" id="rowRModel"><label for="sRModel">Model</label><input id="sRModel" type="text" autocomplete="off"><span class="muted small">Change this only if the service says the model doesn't exist.</span></div>
+        <div class="field"><label for="sRepo">Your GitHub repository for reviews</label><input id="sRepo" type="text" placeholder="you/reviews" autocomplete="off" spellcheck="false"><span class="muted small">Adds an “Upload to GitHub Pages” button under Share it.</span></div>
         <div class="field"><label for="sSite">Your review site, for the itch.io comment</label><input id="sSite" type="url" placeholder="https://you.github.io/reviews" autocomplete="off"></div>
       </fieldset>
       <fieldset><legend>Transcript</legend>

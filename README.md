@@ -13,7 +13,7 @@ Recording with OBS? The profile in [`obs-profile/`](obs-profile/) puts your voic
 1. **Drop in your recording** (a video, a stream VOD or just the audio) and press **Make my review**. The app first turns your talking into text, free and on your own computer. Already have a transcript? Drop that in instead: .srt, .vtt, .txt, or the .json file from Deepgram.
 2. **Claude writes the first draft.** It writes every section from what you said, with times and quotes, and suggests clips, chapters and words that look misheard. No API key: you copy one message into Claude (or any AI chat) and paste the answer back. With an API key in **Settings**, step 2 runs by itself.
 3. **Make it yours.** Click any text to change it, or move and delete moments. Every section has **Add a note, screenshot or clip**, which uses the point where the video is stopped. **Add to review** under the video (or P) does the same and asks which section. Claude's suggested clips wait in the section they belong to: press **Add this clip** to keep one. Highlighted text is Claude's and not checked yet. Press **Looks right** when a section is good. Sharing unlocks when everything is checked. Filling the review again never replaces text you edited. Only you set the score.
-4. **Share it** as a web page, plain text, an itch.io comment, or a website folder (.zip). The web page is one file with your screenshots and clips inside. Big clips get a smaller copy for the page (at most 1280 pixels, about 8 MB). In the website folder the clips are separate files. Save clips in full quality or sized for Discord, 4chan or social media. Copy the chapters for YouTube.
+4. **Share it** as a web page, plain text, an itch.io comment, or a website folder (.zip). The web page is one file with your screenshots and clips inside. Big clips get a smaller copy for the page (at most 1280 pixels, about 8 MB). In the website folder the clips are separate files. With **Upload to GitHub Pages**, a review goes to your own GitHub repository (set it in Settings). In the Claude desktop app this uses the Git login already on your computer. Elsewhere it saves the file and opens GitHub's upload page. The repository needs a workflow that builds the site: copy `build.mjs` and `.github/workflows/site.yml` from [OmegaRamyun/reviews](https://github.com/OmegaRamyun/reviews). Save clips in full quality or sized for Discord, 4chan or social media. Copy the chapters for YouTube.
 
 ### Reading the game's dialogue aloud
 
@@ -47,6 +47,7 @@ npm run dev            # local dev server
 npm test               # type-check + unit tests
 npm run build          # dist/ — static site + PWA
 npm run build:artifact # dist-artifact/aggy-exegesis.html — Claude Artifact
+                       # VITE_REVIEWS_REPO=owner/name in front fills in the upload repository
 ```
 
 Pushing to `main` tests, builds and publishes `dist/` to the `gh-pages` branch (`.github/workflows/pages.yml`), which GitHub Pages serves. If the site doesn't appear, set **Settings → Pages → Deploy from a branch → `gh-pages` / root** once.

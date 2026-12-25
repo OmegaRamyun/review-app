@@ -140,13 +140,13 @@ export function planClip(duration: number, srcW: number, srcH: number, socials: 
 /** A saved clip up to this size goes into the review page as it is. A bigger one gets a smaller copy. */
 export const PAGE_CLIP_MAX = 8e6;
 /** The smaller copy for the review page: at most 1280 px and about 8 MB, so a page with several clips still opens quickly. */
-export function pageJob(duration: number, srcW: number, srcH: number, codec: "avc" | "vp9"): ClipJob {
+export function pageJob(duration: number, srcW: number, srcH: number, codec: "avc" | "vp9", max = PAGE_CLIP_MAX): ClipJob {
   const minKbps = 300;
-  const kbps = Math.min(2500, Math.max(minKbps, Math.floor((PAGE_CLIP_MAX * 8) / Math.max(duration, 0.1) / 1000 - AUDIO_KBPS)));
+  const kbps = Math.min(2500, Math.max(minKbps, Math.floor((max * 8) / Math.max(duration, 0.1) / 1000 - AUDIO_KBPS)));
   const [width, height] = dimensionsFor(kbps, srcW, srcH, 1280);
   return {
     id: "page", label: "Page", file: "page", ext: codec === "avc" ? "mp4" : "webm", codec, width, height, kbps, minKbps,
-    cap: PAGE_CLIP_MAX * 1.2, constantBitrate: codec === "avc", audio: true, mode: "fit",
+    cap: max < PAGE_CLIP_MAX ? max : PAGE_CLIP_MAX * 1.2, constantBitrate: codec === "avc", audio: true, mode: "fit",
   };
 }
 

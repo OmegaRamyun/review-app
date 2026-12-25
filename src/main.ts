@@ -8,6 +8,7 @@ import "./style.css";
 import { applyAiPoints, BUCKET_GROUPS, RAPID_BUCKETS, bucketLabel, bucketsFor, deletePoint, emptyPoints, filterPoints, newPoint, parsePoints, shotName, updatePoint, type Mode, type Point, type PointsFile } from "./points";
 import { applyDraft, emptyReview, fmtStamp, parseReview, renderPage, placeClips, sectionBuckets, unreviewedDrafts, type PageClip, type ReviewFile } from "./review";
 import { chooseSlug, hookLine, itchComment, normalizeSiteBase, renderIndex, reviewUrl, upsertEntry } from "./publish";
+import { clipLimit, DRAG_LIMIT, GIT_LIMIT, gitUpload, parseRepo, problemOf, repoSite, uploadPage, type Repo } from "./upload";
 import { enqueue, isMediaFile, newSessionId, nextInQueue, parseQueue, searchRows, toRows, type LibraryRow, type Status } from "./library";
 import { clipFileName, fmtBytes, gradientFrom, lengthWarnings, planClip, FALLBACK_GRADIENT, SOCIALS_MAX_LEN, type BgMode } from "./clip";
 import { chunkRanges } from "./transcript";
@@ -84,6 +85,8 @@ interface Settings {
   localCmd: string;
   audioFmt: "wav" | "ogg";
   site: string;
+  /** "owner/name" of the GitHub repository reviews are uploaded to. */
+  repo: string;
 }
 interface SessionRecord {
   id: string;
@@ -297,7 +300,7 @@ const DEFAULTS: Settings = {
   tProv: ARTIFACT ? "groq" : "browser", tKeys: {}, tModels: {}, tUrl: "", tLang: "", bModel: "Xenova/whisper-base",
   rProv: ARTIFACT ? "account" : "chat", rKeys: {}, rModels: {}, rBases: {},
   style: "dev", length: "standard", presets: [10, 15, 30, 60], clipMode: "lossless", clipAudio: "commentary", socialsBg: "fit",
-  outDir: "~/Videos/Aggy Exegesis", localPreset: "wcpp", localCmd: "", audioFmt: "wav", site: "",
+  outDir: "~/Videos/Aggy Exegesis", localPreset: "wcpp", localCmd: "", audioFmt: "wav", site: "", repo: String(import.meta.env.VITE_REVIEWS_REPO || ""),
 };
 const fresh = () => ({
   sid: null as string | null, file: null as File | null, name: "", base: "", size: 0, duration: 0, res: "", width: 0, height: 0,
@@ -2049,7 +2052,10 @@ function renderReviewButtons() {
   $("exportCard").hidden = empty && !S.points.points.length;
   why($("draftWhy"), S.busy === "draft" || !empty || !S.segments.length ? "" : db?.[0], db?.[1], db?.[2]);
   const xb = exportBlocker();
-  for (const id of ["dlHtml", "dlMd", "dlZip", "cpItch", "cpMd"]) $btn(id).disabled = !!xb;
+  for (const id of ["upPages", "dlHtml", "dlMd", "dlZip", "cpItch", "cpMd"]) $btn(id).disabled = !!xb;
+  const repo = parseRepo(S.settings.repo);
+  $("upPages").hidden = !repo; $("dlHtml").classList.toggle("primary", !repo);
+  if (upFor !== S.sid) $("upInfo").hidden = true;
   why($("exportWhy"), xb);
   const nSaved = S.clips.filter(inPage).length;
   $("exportClips").textContent = nSaved ? `${nSaved === 1 ? "1 clip plays" : `${nSaved} clips play`} inside the page.` : S.clips.length ? "Add a clip to a section and it plays inside the page." : "";
@@ -2167,10 +2173,10 @@ let fontUrl: Promise<string | undefined> | null = null;
 /** The reading font as a data URL, so the page needs no other file. */
 const pageFont = () => (fontUrl ??= literata.startsWith("data:") ? Promise.resolve(literata) : fetch(literata).then((r) => (r.ok ? r.blob() : Promise.reject(new Error("no font")))).then(blobToDataUrl).catch(() => { fontUrl = null; return undefined; }));
 function pageFor(rec: SessionRecord, shotUrlFn: (name: string) => string | null, clips: readonly PageClip[], font?: string) {
-  return renderPage({ title: rec.title, event: rec.event, mode: rec.mode === "rapid" ? "rapid" : "full", review: parseReview(JSON.stringify(rec.review)), points: (rec.points || emptyPoints()).points, shotUrl: shotUrlFn, clips, font, fromGame: (p) => quoteIsGame(p, rec.segments || []), date: rec.date || new Date().toISOString() });
+  return renderPage({ title: rec.title, event: rec.event, mode: rec.mode === "rapid" ? "rapid" : "full", review: parseReview(JSON.stringify(rec.review)), points: (rec.points || emptyPoints()).points, shotUrl: shotUrlFn, clips, font, slug: rec.review.slug, saved: new Date().toISOString(), fromGame: (p) => quoteIsGame(p, rec.segments || []), date: rec.date || new Date().toISOString() });
 }
 /** Every saved clip of a review, ready for its page. `url` says where each file will be. */
-async function pageClips(rec: SessionRecord, url: (b: Blob, name: string) => string | Promise<string>) {
+async function pageClips(rec: SessionRecord, url: (b: Blob, name: string) => string | Promise<string>, max = Infinity) {
   const clips: PageClip[] = []; let missing = 0;
   for (const c of [...(rec.clips || [])].filter(inPage).sort((a, b) => a.start - b.start)) {
     let got = await idb.get<StoredClip>("shots", clipKey(rec.id, c.id));
@@ -2183,6 +2189,7 @@ async function pageClips(rec: SessionRecord, url: (b: Blob, name: string) => str
       } catch { /* counted below */ }
     }
     if (!got) { missing++; continue; }
+    if (got.video.size > max) { const { video, width, height } = await pageCopy(got.video, max); got = { ...got, video, width, height }; }
     const n = clips.length + 1;
     clips.push({ start: c.start, end: c.end, title: c.title || rec.points?.points.find((p) => p.id === c.point && !p.screenshot)?.text || "", bucket: c.bucket, width: got.width, height: got.height,
       src: await url(got.video, `clip-${n}.${got.video.type.includes("webm") ? "webm" : "mp4"}`), poster: got.poster && await url(got.poster, `clip-${n}.jpg`) });
@@ -2280,7 +2287,7 @@ $("dlZip").addEventListener("click", () => {
 $("cpItch").addEventListener("click", async () => {
   if (exportBlocker()) return;
   await markExported();
-  const site = normalizeSiteBase(S.settings.site);
+  const repo = parseRepo(S.settings.repo), site = normalizeSiteBase(S.settings.site) || (repo ? repoSite(repo) : "");
   const text = itchComment({ hook: hookLine(S.rv, S.points.points, S.mode), verdict: S.rv.verdict, url: site ? reviewUrl(site, S.rv.slug) : "" });
   S.rv.itch_comment = text; schedulePersist();
   copyText(text);
@@ -2288,6 +2295,83 @@ $("cpItch").addEventListener("click", async () => {
 $("cpMd").addEventListener("click", () => {
   if (exportBlocker()) return;
   copyText(mdFor(record(), null));
+});
+/* ---- Upload to GitHub Pages ---- */
+/** The review whose upload result is on screen. */
+let upFor: string | null = null;
+/** The page as one file of at most `limit` bytes. Clips get smaller only when they have to. */
+async function pageWithin(limit: number) {
+  const rec = record(), shots = await shotsDataUrls(rec), font = await pageFont();
+  const make = async (max?: number) => { const got = await pageClips(rec, blobToDataUrl, max); return { ...got, html: pageFor(rec, (n) => shots.get(n) || null, got.clips, font) }; };
+  let page = await make();
+  if (new Blob([page.html]).size > limit) {
+    const b64 = page.clips.map((c) => c.src.length), rest = page.html.length - b64.reduce((a, n) => a + n, 0);
+    $btn("upPages").textContent = "Making the clips smaller…";
+    page = await make(clipLimit(b64.map((n) => n * 0.75), (limit - rest) * 0.75) * 0.97);
+    if (new Blob([page.html]).size > limit) throw new Error("it's too big even with smaller clips. Take a clip or two out of the page, then try again.");
+  }
+  return page;
+}
+const canGit = () => hasFs() && !!P.desktop?.childProcess && !!P.home;
+function runGit(args: string[]) {
+  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    let stdout = "", stderr = "";
+    const p = P.desktop!.childProcess!.spawn("git", args, {});
+    const t = setTimeout(() => { try { p.kill(); } catch {} reject(new Error("it timed out")); }, 300_000);
+    p.stdout.on("data", (c) => (stdout += String(c)));
+    p.stderr.on("data", (c) => (stderr += String(c)));
+    p.on("error", (e) => { clearTimeout(t); reject(e); });
+    p.on("close", (code) => { clearTimeout(t); resolve({ code, stdout, stderr }); });
+  });
+}
+const outLink = (href: string, text: string, cls = "") => el("a", { href, target: "_blank", rel: "noopener", text, class: cls });
+function showUpload(repo: Repo, done: boolean, reason = "", path = "") {
+  const url = reviewUrl(repoSite(repo), S.rv.slug), box = $("upInfo");
+  const live = el("p", {}, done ? "Uploaded. In about a minute it's live at " : "In about a minute it's live at ", outLink(url, url.replace("https://", "")));
+  const copy = el("button", { class: "btn sm", type: "button", text: "Copy link", onclick: () => copyText(url) });
+  box.replaceChildren(...(done ? [live, copy] : [
+    el("p", { text: `${reason ? reason + " " : ""}The page is saved on your computer as ${S.rv.slug}.html. Two steps are left:` }),
+    el("ol", {}, el("li", {}, outLink(uploadPage(repo), "Open GitHub's upload page"), " and drag the file in."), el("li", { text: "Press Commit changes." })),
+    live, ...(path.includes("/") ? [el("button", { class: "btn sm", type: "button", text: "Show the file", onclick: () => P.desktop!.shell.showItemInFolder(path) })] : []), copy]));
+  upFor = S.sid; box.hidden = false; box.scrollIntoView({ block: "nearest" });
+}
+const WHY_NOT = {
+  "no-git": "This computer doesn't have Git, which one-press uploading needs.",
+  login: "GitHub didn't accept the upload from this computer. Its Git may not be signed in.",
+  network: "GitHub couldn't be reached.",
+  other: "The upload didn't go through.",
+} as const;
+$("upPages").addEventListener("click", () => {
+  const repo = parseRepo(S.settings.repo);
+  if (!repo || exportBlocker()) return;
+  void withClips("upPages", async () => {
+    $("upInfo").hidden = true;
+    await markExported();
+    const file = `${S.rv.slug}.html`, sid = S.sid;
+    let reason = needsAllow() ? "One-press uploading needs file access. Turn it on with the button at the top." : "";
+    if (canGit()) {
+      const { html, missing } = await pageWithin(GIT_LIMIT);
+      $btn("upPages").textContent = "Uploading…";
+      const dir = `${P.home}/.aggy-exegesis/upload/${repo.owner}-${repo.name}`;
+      try {
+        await gitUpload({ run: runGit, dir, url: `https://github.com/${repo.owner}/${repo.name}.git`, owner: repo.owner, file, message: `Add the ${S.title.trim() || "Untitled"} review`,
+          write: async () => { await P.desktop!.fs!.mkdir(dir, { recursive: true }); await P.desktop!.fs!.writeFile(`${dir}/${file}`, html); } });
+        if (S.sid === sid) {
+          S.rv.publish_state = "published"; S.rv.url = reviewUrl(repoSite(repo), S.rv.slug);
+          await persistNow(); renderLibrary(); showUpload(repo, true);
+        }
+        toast("Uploaded to GitHub Pages.", "ok");
+        return missing;
+      } catch (e) {
+        console.warn("upload", e);
+        reason = WHY_NOT[(e as { problem?: keyof typeof WHY_NOT }).problem ?? problemOf(errText(e))];
+      }
+    }
+    const { html, missing } = await pageWithin(DRAG_LIMIT);
+    const path = await saveOut(file, html, "text/html");
+    if (S.sid === sid) showUpload(repo, false, reason, path);
+    return missing;
+  });
 });
 $("dlMd").addEventListener("click", async () => {
   if (exportBlocker()) return;
@@ -2580,7 +2664,7 @@ function renderSettingsFields() {
   $("rowRModel").hidden = rp.kind === "account" || rp.kind === "chat";
   $in("sRModel").value = s.rModels[s.rProv] || rp.model || "";
   $in("sRModel").placeholder = rp.model || "";
-  $sel("sStyle").value = s.style; $sel("sLength").value = s.length; $sel("sClipMode").value = s.clipMode; $sel("sBg").value = s.socialsBg; $in("sOutDir").value = s.outDir; $in("sSite").value = s.site;
+  $sel("sStyle").value = s.style; $sel("sLength").value = s.length; $sel("sClipMode").value = s.clipMode; $sel("sBg").value = s.socialsBg; $in("sOutDir").value = s.outDir; $in("sSite").value = s.site; $in("sRepo").value = s.repo;
   s.presets.forEach((n, i) => ($in("sP" + i).value = String(n)));
   $("wipeRow").hidden = !Object.values(s.tKeys).some(Boolean) && !Object.values(s.rKeys).some(Boolean);
   const saveFs = $("saveWeb").closest("fieldset");
@@ -2628,6 +2712,7 @@ bind("sLength", (v) => (S.settings.length = v as Length), "change");
 bind("sClipMode", (v) => { S.settings.clipMode = v as "lossless" | "accurate"; renderClipbar(); }, "change");
 bind("sBg", (v) => (S.settings.socialsBg = v as BgMode), "change");
 bind("sSite", (v) => (S.settings.site = v.trim()));
+bind("sRepo", (v) => { S.settings.repo = v.trim(); renderReviewButtons(); });
 bind("sOutDir", (v) => { S.settings.outDir = v.trim() || DEFAULTS.outDir; renderClipbar(); });
 for (let i = 0; i < 4; i++) bind("sP" + i, (v) => { const n = Math.round(+v); if (n >= 1 && n <= 600) { S.settings.presets[i] = n; renderClipbar(); } });
 for (const [btn, inp] of [["sTKeyShow", "sTKey"], ["sRKeyShow", "sRKey"]] as const) $(btn).addEventListener("click", () => {
