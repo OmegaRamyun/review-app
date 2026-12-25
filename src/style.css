@@ -1,6 +1,6 @@
 @import "./tokens.css";
 /* Names the timeline canvas reads. */
-:root{--accent:var(--primary);--sel:var(--primary);--mark:var(--energy-3);--tl-tick:var(--outline)}
+:root{--inset-y:0px;--accent:var(--primary);--sel:var(--primary);--mark:var(--energy-3);--tl-tick:var(--outline)}
 
 /* ---- Base ---- */
 *,*::before,*::after{box-sizing:border-box}
@@ -66,7 +66,7 @@ details[open]>:not(summary){margin-bottom:14px}
 details[open]>:last-child{margin-bottom:4px}
 
 /* ---- Frame ---- */
-#app{min-height:100vh;display:flex;flex-direction:column;gap:14px;padding:14px max(20px,env(safe-area-inset-right,0px)) 20px max(20px,env(safe-area-inset-left,0px))}
+#app{min-height:calc(100dvh - var(--inset-y));display:flex;flex-direction:column;gap:14px;padding:14px max(20px,env(safe-area-inset-right,0px)) 20px max(20px,env(safe-area-inset-left,0px))}
 #top{position:relative;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:10px;font-size:1.375rem;font-weight:760;letter-spacing:-.03em;line-height:1}
 .brand svg{width:28px;height:28px;color:var(--primary);overflow:visible}
@@ -283,7 +283,7 @@ body[data-busy=transcribe] #goBtn,body[data-busy=draft] #fillBtn,body[data-busy=
 @media (min-width:861px){
   /* Over the left column, so a message never covers the buttons under the review. */
   #toasts{left:20px;transform:none;width:min(440px,38vw)}
-  #app:has(#main:not([hidden])){height:100vh}
+  #app:has(#main:not([hidden])){height:calc(100dvh - var(--inset-y))}
   /* While editing, the timeline stays on screen under the video. */
   #main[data-step="3"] .vwrap{max-height:max(200px,calc(100vh - 560px))}
 }
@@ -306,7 +306,7 @@ body[data-busy=transcribe] #goBtn,body[data-busy=draft] #fillBtn,body[data-busy=
   #guide{padding:18px 18px 10px}
   #guide .btn.big{flex:1 1 100%}
   .modalPanel{padding:20px}
-  #kbBtn,#nLib,.ctl label[for=speed],#fMeta,#pinBtn kbd,.clipbar kbd,#nC,#nT,#nM{display:none}
+  #kbBtn,#modeChip,#nLib,.ctl label[for=speed],#fMeta,#pinBtn kbd,.clipbar kbd,#nC,#nT,#nM{display:none}
   #top{gap:0;flex-wrap:nowrap}#top .btn{padding:0 9px;white-space:nowrap}#top .btn:last-of-type{margin-right:-9px}
   .brand{gap:6px;font-size:1.0625rem;white-space:nowrap}.brand svg{width:24px;height:24px}
   .seg{grid-template-columns:3.25rem minmax(0,1fr)}

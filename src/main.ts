@@ -163,7 +163,7 @@ interface ChildProcessHandle {
   kill(): void;
 }
 interface ClaudeSample {
-  (prompt: string, opts: { signal?: AbortSignal; modelTier?: string; cache?: boolean; onText?: (ev: { text: string }) => void }): Promise<{ text: string }>;
+  (prompt: string | { role: "user" | "assistant"; content: string }[], opts: { signal?: AbortSignal; modelTier?: string; cache?: boolean; onText?: (ev: { text: string }) => void }): Promise<{ text: string; truncated?: boolean }>;
   limits(): Promise<{ modelTiers?: string[]; maxPromptBytes?: number }>;
 }
 interface ClaudeDownloads { save(opts: { filename: string; data: Blob }): Promise<unknown> }
@@ -1247,8 +1247,15 @@ function draftBlocker(): [string, string?, (() => void)?] | null {
 async function viaAccount(prompt: string) {
   let tier = "default";
   try { const lim = await P.sample!.limits(); if (lim?.modelTiers?.includes("complex")) tier = "complex"; } catch {}
-  const r = await P.sample!(prompt, { signal: S.abort?.signal, modelTier: tier, cache: false, onText: ({ text }) => setProg(null, `Writing the review… ${text.length.toLocaleString()} characters so far`) });
-  return r.text;
+  const ask = (input: Parameters<ClaudeSample>[0], sofar: number) => P.sample!(input, { signal: S.abort?.signal, modelTier: tier, cache: false, onText: ({ text }) => setProg(null, `Writing the review… ${(sofar + text.length).toLocaleString()} characters so far`) });
+  let r = await ask(prompt, 0), all = r.text;
+  // A long stream can need a longer answer than Claude gives in one go. Ask for the rest, at most twice.
+  for (let n = 0; r.truncated && n < 2; n++) {
+    r = await ask([{ role: "user", content: prompt }, { role: "assistant", content: all.trimEnd() }, { role: "user", content: "Your answer was cut off. Continue from the exact character where it stopped. Do not repeat anything, do not start a new code block, and add no comment." }], all.length);
+    all = all.trimEnd() + r.text.replace(/^\s*```(?:json)?[ \t]*\n?/, "");
+  }
+  if (r.truncated) throw new Error("Claude's answer was too long to finish. Set Length to Short under Options, then try again.");
+  return all;
 }
 async function viaApi(prompt: string) {
   const p = RP[S.settings.rProv];
@@ -1407,7 +1414,7 @@ function renderAll() {
   renderLibBadge(); renderRecent();
 }
 function renderFileInfo() {
-  $("fName").textContent = S.title && S.title !== S.base ? `${S.title} (${S.name})` : S.name || S.title; $("fName").title = S.name;
+  $("fName").textContent = S.title && S.name && S.title !== S.base ? `${S.title} (${S.name})` : S.name || S.title; $("fName").title = S.name;
   $("fMeta").textContent = [S.duration ? fmt(S.duration) : "", S.res, S.size ? (S.size / 1048576).toFixed(0) + " MB" : "", S.file ? "" : "not loaded"].filter(Boolean).join(", ");
   $("tTot").textContent = fmt(S.duration);
   const audio = audioOnly();
@@ -2514,6 +2521,7 @@ addEventListener("keydown", (e) => {
   if (used) e.preventDefault();
 });
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => requestDraw());
+new MutationObserver(() => requestDraw()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 addEventListener("beforeunload", (e) => { persistNow(); if (S.busy) { e.preventDefault(); e.returnValue = ""; } });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") persistNow(); });
 

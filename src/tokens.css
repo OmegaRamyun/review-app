@@ -22,7 +22,8 @@
   --shape-sm:12px;--shape-md:16px;--shape-lg:28px;--shape-full:999px;
   --ease:cubic-bezier(.22,1,.36,1);--fast:160ms;--energy-recede:600ms;
 }
-@media (prefers-color-scheme:light){:root{
+/* Light: from the system, or from the page's own data-theme (Claude sets that when its theme is picked by hand). */
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]){
   color-scheme:light;
   --surface:#fff8f8;--surface-low:#fff0f2;--surface-container:#fbe9ec;--surface-high:#f5e3e6;--surface-highest:#efdde0;
   --on-surface:#22191b;--on-surface-variant:#524347;--outline:#847377;--outline-variant:#d7c1c6;
@@ -32,3 +33,13 @@
   --unchecked:#ffe1ea;--scrim:rgba(34,25,27,.45);
   --energy-glow:rgba(224,51,124,.22);--energy-glow-warm:rgba(255,140,90,.18);
 }}
+:root[data-theme=light]{
+  color-scheme:light;
+  --surface:#fff8f8;--surface-low:#fff0f2;--surface-container:#fbe9ec;--surface-high:#f5e3e6;--surface-highest:#efdde0;
+  --on-surface:#22191b;--on-surface-variant:#524347;--outline:#847377;--outline-variant:#d7c1c6;
+  --primary:#a2195a;--on-primary:#fff;--primary-container:#ffd9e3;--on-primary-container:#3e001d;
+  --secondary-container:#ffd9e3;--on-secondary-container:#2c151c;
+  --error:#ba1a1a;--error-container:#ffdad6;--on-error-container:#410002;--ok:#1c6b4c;
+  --unchecked:#ffe1ea;--scrim:rgba(34,25,27,.45);
+  --energy-glow:rgba(224,51,124,.22);--energy-glow-warm:rgba(255,140,90,.18);
+}
